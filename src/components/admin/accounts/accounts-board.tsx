@@ -114,7 +114,7 @@ function AccountCard({ a, entities, canEdit, isOwner, mpConfigured }: { a: Board
                 </Link>
               </DropdownMenuItem>
               {isOwner && !c ? (
-                <DropdownMenuItem onSelect={() => (mpConfigured ? void connect() : toast.message("Primero hay que cargar la aplicación de Mercado Pago.", { description: "Los pasos están en Ajustes → Mercado Pago." }))}>
+                <DropdownMenuItem onSelect={() => (mpConfigured ? void connect() : toast.message("Mercado Pago todavía no está habilitado en el sistema.", { description: "Se habilita una sola vez. Mirá Ajustes → Mercado Pago." }))}>
                   <Link2 size={14} /> Conectar Mercado Pago
                 </DropdownMenuItem>
               ) : null}
@@ -210,7 +210,7 @@ export function AccountsBoard({
   const companyShare = positiveTotal > 0 && company ? Math.round((Math.max(0, totalOf(company.rows)[mainCurrency] ?? 0) / positiveTotal) * 100) : null;
 
   const connectNew = async () => {
-    if (!mpConfigured) return void toast.message("Primero hay que cargar la aplicación de Mercado Pago.", { description: "Los pasos están en Ajustes → Mercado Pago." });
+    if (!mpConfigured) return void toast.message("Mercado Pago todavía no está habilitado en el sistema.", { description: "Se habilita una sola vez. Mirá Ajustes → Mercado Pago." });
     setConnecting(true);
     try {
       const r = await connectMercadoPago(null);
@@ -232,7 +232,8 @@ export function AccountsBoard({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[12px] font-medium uppercase tracking-wider text-muted-foreground">
-              La plata del negocio · {plural(accounts.length, "cuenta", "cuentas")} de {plural(groups.filter((g) => g.entity).length, "titular", "titulares")}
+              La plata del negocio · {plural(accounts.length, "cuenta", "cuentas")}
+              {groups.some((g) => g.entity) ? ` de ${plural(groups.filter((g) => g.entity).length, "titular", "titulares")}` : ""}
             </p>
             <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">{money(grand[mainCurrency] ?? 0, mainCurrency)}</p>
             <p className="mt-1 flex flex-wrap gap-x-3 text-[12.5px] text-muted-foreground">
@@ -303,7 +304,7 @@ export function AccountsBoard({
                   ))}
               </p>
             </header>
-            <ul className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {g.rows.map((a) => (
                 <AccountCard key={a.id} a={a} entities={entities} canEdit={canEdit} isOwner={isOwner} mpConfigured={mpConfigured} />
               ))}

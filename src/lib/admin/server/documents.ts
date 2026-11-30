@@ -506,11 +506,11 @@ export async function saveDocumentFields(ctx: AdminCtx, docId: string, fields: D
     .single();
   if (error) return dbFailure("saveDocumentFields", error, "No se pudieron guardar los cambios.");
   if (doc.movement_id) {
-    await ctx.admin
-      .from("cash_movements")
-      .update({ admin_category_id: built.category?.id ?? null, supplier_id: built.supplier?.id ?? null })
-      .eq("id", doc.movement_id)
-      .eq("organization_id", ctx.orgId);
+    // El gasto unido sigue al comprobante. Dejar el comprobante sin rubro no se lo borra al gasto (eso se hace en Gastos).
+    const follow: Record<string, string> = {};
+    if (built.category) follow.admin_category_id = built.category.id;
+    if (built.supplier) follow.supplier_id = built.supplier.id;
+    if (Object.keys(follow).length) await ctx.admin.from("cash_movements").update(follow).eq("id", doc.movement_id).eq("organization_id", ctx.orgId);
   }
   return { ok: true, document: data as unknown as AdminDocument };
 }
@@ -570,7 +570,14 @@ export async function confirmDocument(ctx: AdminCtx, docId: string, fields: DocF
     const { data: other } = await ctx.admin.from("admin_documents").select("id").eq("organization_id", ctx.orgId).eq("movement_id", pay.movement_id).neq("status", "descartado").limit(1);
     if (other?.length) return { ok: false, error: "Ese gasto ya tiene otro comprobante." };
     movement = mv as CashMovement;
-    await ctx.admin.from("cash_movements").update({ admin_category_id: built.category?.id ?? null, supplier_id: built.supplier?.id ?? null }).eq("id", movement.id).eq("organization_id", ctx.orgId);
+    // El gasto hereda el rubro y el proveedor del comprobante, pero un comprobante sin rubro no le borra el que ya
+    // tenía: al revés, lo toma del gasto, para que las dos pantallas digan lo mismo.
+    const inherit: Record<string, string> = {};
+    if (built.category) inherit.admin_category_id = built.category.id;
+    else if (movement.admin_category_id) built.patch.category_id = movement.admin_category_id;
+    if (built.supplier) inherit.supplier_id = built.supplier.id;
+    else if (movement.supplier_id) built.patch.supplier_id = movement.supplier_id;
+    if (Object.keys(inherit).length) await ctx.admin.from("cash_movements").update(inherit).eq("id", movement.id).eq("organization_id", ctx.orgId);
   }
 
   const { data, error } = await ctx.admin
@@ -623,5 +630,42 @@ export function docToFields(doc: AdminDocument): DocFields {
     entity_id: doc.entity_id,
     unit_id: doc.unit_id,
     billable_to: doc.billable_to,
+  };
+}
+
+/** Todo lo que la pantalla de revisión necesita de un comprobante. */
+export type DocumentDetail = {
+  document: AdminDocument;
+  fileUrl: string | null;
+  candidates: MovementCandidate[];
+  movement: { id: string; occurred_at: string; amount: number; currency: string; account_id: string; account_name: string; description: string | null } | null;
+  original: { id: string; title: string } | null;
+};
+
+/**
+ * El comprobante con su archivo (enlace firmado), los gastos de Caja que
+ * podrían ser el mismo pago, el movimiento al que ya está unido y, si es un
+ * duplicado, cuál es el original. `null` si no existe en esta organización.
+ */
+export async function loadDocumentDetail(ctx: AdminCtx, docId: string): Promise<DocumentDetail | null> {
+  const doc = await getDocumentRow(ctx, docId);
+  if (!doc) return null;
+  const [fileUrl, candidates, movementRes, originalRes] = await Promise.all([
+    signedDocUrl(ctx, doc),
+    // También para uno confirmado que quedó «por pagar»: el pago puede haberse cargado después, a mano, en Caja.
+    (doc.status === "revisar" || doc.status === "confirmado") && doc.direction === "recibido" && !doc.movement_id ? findMovementCandidates(ctx, doc) : Promise.resolve([]),
+    doc.movement_id
+      ? ctx.admin.from("cash_movements").select("id, occurred_at, amount, currency, account_id, description, account:cash_accounts(name)").eq("id", doc.movement_id).eq("organization_id", ctx.orgId).maybeSingle()
+      : Promise.resolve({ data: null }),
+    doc.duplicate_of ? ctx.admin.from("admin_documents").select("id, issuer_name").eq("id", doc.duplicate_of).eq("organization_id", ctx.orgId).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  const m = movementRes.data as unknown as { id: string; occurred_at: string; amount: number | string; currency: string; account_id: string; description: string | null; account: { name: string } | null } | null;
+  const o = originalRes.data as { id: string; issuer_name: string | null } | null;
+  return {
+    document: doc,
+    fileUrl,
+    candidates,
+    movement: m ? { id: m.id, occurred_at: m.occurred_at, amount: Number(m.amount), currency: m.currency, account_id: m.account_id, account_name: m.account?.name ?? "—", description: m.description } : null,
+    original: o ? { id: o.id, title: o.issuer_name ?? "Comprobante" } : null,
   };
 }

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatMoney } from "@/lib/format";
+import { money as formatAmount } from "@/lib/tex/format";
 import { ADMIN_ACCENT, type Meta } from "@/lib/admin/labels";
 
 /**
@@ -13,13 +13,13 @@ import { ADMIN_ACCENT, type Meta } from "@/lib/admin/labels";
 
 export { ADMIN_ACCENT };
 
-/** Importe que nunca tira (monedas raras incluidas). */
+/**
+ * Un importe con su moneda a la vista: «$ 50.000», «US$ 1.250,50». En una
+ * pantalla donde conviven pesos y dólares, «$1,200.00» para dólares se lee como
+ * pesos: acá el dólar SIEMPRE dice US$. Sin «,00» cuando no hay centavos.
+ */
 export function money(amount: number | null | undefined, currency = "ARS"): string {
-  try {
-    return formatMoney(amount ?? 0, currency);
-  } catch {
-    return `${currency} ${(amount ?? 0).toLocaleString("es-AR")}`;
-  }
+  return formatAmount(amount ?? 0, currency);
 }
 
 export function Money({ amount, currency = "ARS", className, sign }: { amount: number | null | undefined; currency?: string; className?: string; sign?: "in" | "out" }) {

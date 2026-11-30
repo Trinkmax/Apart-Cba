@@ -16,18 +16,17 @@ import { verifyDocumentWithArca } from "@/lib/admin/server/arca";
 import { createCaptureToken, CAPTURE_TTL_MINUTES } from "@/lib/admin/server/capture";
 import {
   confirmDocument,
-  findMovementCandidates,
   getDocumentRow,
+  loadDocumentDetail,
   payDocument,
   prepareDocUpload,
   processDocument,
   registerDocUpload,
   releaseStuckDocuments,
   saveDocumentFields,
-  signedDocUrl,
   type DocFields,
   type DocPayment,
-  type MovementCandidate,
+  type DocumentDetail,
 } from "@/lib/admin/server/documents";
 import { extractionAvailable } from "@/lib/admin/server/extract";
 import { expensePaths } from "@/lib/admin/server/ledger";
@@ -117,38 +116,14 @@ export async function retryExtraction(docId: string): Promise<ActionResult> {
 
 // ── Ver uno ──────────────────────────────────────────────────────────────────
 
-export type DocDetail = {
-  document: AdminDocument;
-  fileUrl: string | null;
-  candidates: MovementCandidate[];
-  movement: { id: string; occurred_at: string; amount: number; currency: string; account_id: string; account_name: string; description: string | null } | null;
-  original: { id: string; title: string } | null;
-};
+export type DocDetail = DocumentDetail;
 
 export async function getAdminDocument(docId: string): Promise<ActionResult<DocDetail>> {
   const r = await adminContext("view");
   if (!r.ok) return r;
-  const { ctx } = r;
-  const doc = await getDocumentRow(ctx, docId);
-  if (!doc) return { ok: false, error: "No encontramos ese comprobante." };
-  const [fileUrl, candidates, movementRes, originalRes] = await Promise.all([
-    signedDocUrl(ctx, doc),
-    doc.status === "revisar" && doc.direction === "recibido" && !doc.movement_id ? findMovementCandidates(ctx, doc) : Promise.resolve([]),
-    doc.movement_id
-      ? ctx.admin.from("cash_movements").select("id, occurred_at, amount, currency, account_id, description, account:cash_accounts(name)").eq("id", doc.movement_id).eq("organization_id", ctx.orgId).maybeSingle()
-      : Promise.resolve({ data: null }),
-    doc.duplicate_of ? ctx.admin.from("admin_documents").select("id, issuer_name").eq("id", doc.duplicate_of).eq("organization_id", ctx.orgId).maybeSingle() : Promise.resolve({ data: null }),
-  ]);
-  const m = movementRes.data as unknown as { id: string; occurred_at: string; amount: number | string; currency: string; account_id: string; description: string | null; account: { name: string } | null } | null;
-  const o = originalRes.data as { id: string; issuer_name: string | null } | null;
-  return {
-    ok: true,
-    document: doc,
-    fileUrl,
-    candidates,
-    movement: m ? { id: m.id, occurred_at: m.occurred_at, amount: Number(m.amount), currency: m.currency, account_id: m.account_id, account_name: m.account?.name ?? "—", description: m.description } : null,
-    original: o ? { id: o.id, title: o.issuer_name ?? "Comprobante" } : null,
-  };
+  const detail = await loadDocumentDetail(r.ctx, docId);
+  if (!detail) return { ok: false, error: "No encontramos ese comprobante." };
+  return { ok: true, ...detail };
 }
 
 // ── Guardar y confirmar ──────────────────────────────────────────────────────

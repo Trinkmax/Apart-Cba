@@ -235,6 +235,48 @@ describe("titulares", () => {
     expect(g.unassigned.sort()).toEqual(["a11", "a13"]);
   });
 
+  it("no inventa personas con palabras que describen la cuenta", () => {
+    // Las cuentas de la organización de demostración: ninguna dice de quién es.
+    const names = ["Caja chica Nueva Córdoba", "Banco Galicia - CC ARS", "Mercado Pago", "Caja fuerte USD", "Santander - CA USD", "Binance USDT", "Tarjeta corporativa", "Brubank Sucursal Zarlanga"];
+    const g = guessHolders(names.map((name, i) => ({ id: `a${i}`, name })));
+    expect(g.holders).toEqual([]);
+    expect(g.unassigned).toHaveLength(names.length);
+  });
+
+  it("una palabra desconocida que se repite entre cuentas sí es alguien", () => {
+    const g = guessHolders([
+      { id: "1", name: "Brubank Zarlanga" },
+      { id: "2", name: "Ualá Zarlanga" },
+      { id: "3", name: "Galicia Juan Pérez" },
+    ]);
+    expect(g.holders.map((h) => [h.name, h.accountIds.length])).toEqual([["Zarlanga", 2], ["Juan", 1]]);
+  });
+
+  it("una cuenta que nombra a la sociedad o a la organización va a la sociedad", () => {
+    const withMark = guessHolders([
+      { id: "1", name: "APARTCBA SAS" },
+      { id: "2", name: "Mercado Pago apartcba" },
+      { id: "3", name: "Brubank Mati" },
+    ]);
+    expect(withMark.holders).toHaveLength(2);
+    expect(withMark.holders[0]).toMatchObject({ name: "Apartcba SAS", kind: "sociedad", accountIds: ["1", "2"] });
+
+    const byOrg = guessHolders(
+      [
+        { id: "1", name: "Viaggiato Galicia" },
+        { id: "2", name: "MP viaggiato" },
+        { id: "3", name: "Brubank Anto" },
+        { id: "4", name: "Efectivo" },
+      ],
+      { orgName: "Viaggiato" },
+    );
+    expect(byOrg.holders[0]).toMatchObject({ name: "Viaggiato", kind: "sociedad", accountIds: ["1", "2"] });
+    expect(byOrg.holders[1]).toMatchObject({ name: "Anto", kind: "persona" });
+    expect(byOrg.unassigned).toEqual(["4"]);
+    // «Apart CBA» escrito junto en la cuenta sigue siendo la organización.
+    expect(guessHolders([{ id: "1", name: "MP apartcba" }], { orgName: "Apart CBA" }).holders[0]).toMatchObject({ name: "Apart CBA", kind: "sociedad" });
+  });
+
   it("entiende S.A.S. con puntos y no inventa con nombres vacíos", () => {
     const g = guessHolders([
       { id: "1", name: "Galicia Viaggiato S.A.S." },

@@ -49,6 +49,12 @@ export async function loadAccounts(ctx: AdminCtx, opts: { includeInactive?: bool
   return (data as CashAccount[] | null) ?? [];
 }
 
+/** Las unidades activas, para elegir a qué depto corresponde un gasto. */
+export async function loadUnitOptions(ctx: AdminCtx): Promise<Array<{ id: string; code: string; name: string }>> {
+  const { data } = await ctx.admin.from("units").select("id, code, name").eq("organization_id", ctx.orgId).eq("active", true).order("code");
+  return (data as Array<{ id: string; code: string; name: string }> | null) ?? [];
+}
+
 export async function loadBalances(ctx: AdminCtx): Promise<Record<string, number>> {
   const { data } = await ctx.admin.rpc("get_account_balances", { p_org_id: ctx.orgId });
   const map: Record<string, number> = {};

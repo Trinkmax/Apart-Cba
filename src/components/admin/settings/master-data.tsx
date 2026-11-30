@@ -73,7 +73,12 @@ export function EntitiesPanel({ entities, accountsByEntity, canEdit }: { entitie
           </div>
         ) : null}
       </div>
-      <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+      {entities.length === 0 ? (
+        <EmptyNote icon={UserRound} title="Todavía no hay titulares">
+          Cargá la sociedad y a cada persona que cobra o paga por el negocio. Después, en Cuentas, le decís a cada cuenta de quién es.
+        </EmptyNote>
+      ) : null}
+      <ul className={cn("grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3", entities.length === 0 && "hidden")}>
         {entities.map((e) => (
           <li key={e.id} className={cn("flex items-center gap-3 rounded-2xl border bg-card p-3.5", !e.active && "opacity-60")}>
             <span className="flex size-10 shrink-0 items-center justify-center rounded-full text-white" style={{ backgroundColor: e.color ?? "#a1a1aa" }}>
@@ -223,7 +228,7 @@ export function CategoriesPanel({ categories, canEdit }: { categories: AdminCate
           </Button>
         ) : null}
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {CATEGORY_GROUPS.map((g) => {
           const items = categories.filter((c) => c.group_key === g);
           if (!items.length) return null;

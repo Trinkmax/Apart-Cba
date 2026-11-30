@@ -327,7 +327,22 @@ export function ArcaPanel({ entities, credentials, pointsOfSale, slug, isOwner }
 
 export type MpConnectionView = { id: string; nickname: string | null; email: string | null; status: MpConnectionStatus; account_name: string | null; last_sync_at: string | null; last_sync_error: string | null; sync_from: string | null; token_expires_at: string | null };
 
-export function MercadoPagoPanel({ configured, redirectUri, connections, isOwner, today }: { configured: boolean; redirectUri: string; connections: MpConnectionView[]; isOwner: boolean; today: string }) {
+export function MercadoPagoPanel({
+  configured,
+  redirectUri,
+  connections,
+  isOwner,
+  platformAdmin,
+  today,
+}: {
+  configured: boolean;
+  redirectUri: string;
+  connections: MpConnectionView[];
+  isOwner: boolean;
+  /** Administra la plataforma (no sólo la organización): ve cómo se crea la aplicación de Mercado Pago. */
+  platformAdmin: boolean;
+  today: string;
+}) {
   const router = useRouter();
   const [busy, setBusy] = React.useState<string | null>(null);
   const act = async (key: string, fn: () => Promise<{ ok: boolean; error?: string }>, done: string) => {
@@ -356,26 +371,42 @@ export function MercadoPagoPanel({ configured, redirectUri, connections, isOwner
         <div className={cn("mt-3 flex items-start gap-2.5 rounded-xl px-3 py-2.5 text-[13px]", configured ? "bg-emerald-500/10 text-emerald-900 dark:text-emerald-200" : "bg-amber-500/10 text-amber-950 dark:text-amber-100")}>
           {configured ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <XCircle size={16} className="mt-0.5 shrink-0" />}
           <div className="min-w-0 space-y-1.5">
-            <p className="font-semibold">{configured ? "La aplicación de Mercado Pago está cargada." : "Falta cargar la aplicación de Mercado Pago en el servidor."}</p>
-            {!configured ? (
-              <ol className="list-decimal space-y-1 pl-4 leading-relaxed">
-                <li>
-                  En <strong>Mercado Pago Developers → Tus integraciones</strong>, creá una aplicación (o usá la que ya esté creada para esto).
-                </li>
-                <li>
-                  En sus datos, en <strong>URLs de redireccionamiento</strong>, pegá exactamente la de abajo y activá <strong>PKCE</strong>.
-                </li>
-                <li>
-                  Copiá el <strong>Client ID</strong> y el <strong>Client Secret</strong> (credenciales de producción) a las variables <code>MP_CLIENT_ID</code> y <code>MP_CLIENT_SECRET</code> del servidor y volvé a desplegar.
-                </li>
-              </ol>
+            {configured ? (
+              <p className="font-semibold">La aplicación de Mercado Pago está cargada.</p>
+            ) : platformAdmin ? (
+              <>
+                <p className="font-semibold">Falta crear la aplicación de Mercado Pago. Se hace una sola vez para todo el sistema:</p>
+                <ol className="list-decimal space-y-1.5 pl-4 leading-relaxed">
+                  <li>
+                    En{" "}
+                    <a href="https://www.mercadopago.com.ar/developers/panel/app" target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-2">
+                      Mercado Pago Developers → Tus integraciones
+                    </a>
+                    , tocá <strong>Crear aplicación</strong>. Como solución elegí <strong>Checkout Pro</strong> (no hay una opción «sólo leer»: esa sirve) y de nombre poné el del sistema, que es lo que va a leer cada titular al autorizar su cuenta.
+                  </li>
+                  <li>
+                    Abrí la aplicación, tocá <strong>Editar aplicación</strong> (en algunas dice «Editar datos») y bajá hasta <strong>Configuración avanzada</strong>. En <strong>URLs de redireccionamiento</strong> pegá exactamente la de abajo, tildá <strong>Usar el flujo de código de autorización con PKCE</strong>, dejá los permisos como vienen y guardá.
+                  </li>
+                  <li>
+                    En <strong>Credenciales de producción</strong>, copiá el <strong>Client ID</strong> y el <strong>Client Secret</strong> a las variables <code>MP_CLIENT_ID</code> y <code>MP_CLIENT_SECRET</code> del servidor y volvé a desplegar.
+                  </li>
+                </ol>
+              </>
+            ) : (
+              <>
+                {/* A quien usa el sistema no se le piden pasos de servidor: eso lo hace la plataforma, una vez. */}
+                <p className="font-semibold">Mercado Pago todavía no está habilitado en el sistema.</p>
+                <p className="leading-relaxed">Lo habilita quien administra la plataforma, una sola vez. Mientras tanto se puede conciliar igual: bajá el reporte de la cuenta desde Mercado Pago y subilo en Conciliación.</p>
+              </>
+            )}
+            {platformAdmin ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="min-w-0 break-all rounded bg-background/70 px-2 py-1 text-[11.5px]">{redirectUri}</code>
+                <button type="button" onClick={() => void copy(redirectUri, "URL de redireccionamiento")} className="inline-flex items-center gap-1 text-[12px] font-semibold underline-offset-2 hover:underline">
+                  <Copy size={12} /> Copiar
+                </button>
+              </div>
             ) : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0 break-all rounded bg-background/70 px-2 py-1 text-[11.5px]">{redirectUri}</code>
-              <button type="button" onClick={() => void copy(redirectUri, "URL de redireccionamiento")} className="inline-flex items-center gap-1 text-[12px] font-semibold underline-offset-2 hover:underline">
-                <Copy size={12} /> Copiar
-              </button>
-            </div>
           </div>
         </div>
       </div>

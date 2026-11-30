@@ -12,13 +12,15 @@ import { TexAvatar } from "@/components/tex/tex-avatar";
 import { EmptyNote, MetaBadge, money } from "@/components/admin/ui";
 import { cn } from "@/lib/utils";
 import { toastActionFailure } from "@/lib/action-failure";
-import { createCaptureLink, createManualDocument, finishAdminDocUpload, listRecentUploads, pollAdminDocuments, prepareAdminDocUpload } from "@/lib/actions/admin-documents";
+import { createCaptureLink, createManualDocument, finishAdminDocUpload, listRecentUploads, pollAdminDocuments, prepareAdminDocUpload, type DocDetail } from "@/lib/actions/admin-documents";
 import { docTitle } from "@/lib/admin/comprobantes";
 import { ARCA_STATUS_META, DOC_STATUS_META, plural } from "@/lib/admin/labels";
 import { shortDay } from "@/lib/admin/periods";
 import type { DocListItem } from "@/lib/admin/server/queries";
 import { DocumentReview, type ReviewLists } from "./document-review";
 import { ACCEPTED_TYPES, uploadDocumentFile, type UploadStage } from "./upload";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type View = "bandeja" | "por_pagar" | "confirmados" | "arca" | "descartados";
 
@@ -163,10 +165,19 @@ function DocRow({ d, today, onOpen }: { d: DocListItem; today: string; onOpen: (
             <span className="truncate text-[14px] font-semibold">{reading ? "Tex lo está leyendo…" : (d.issuer_name ?? d.description ?? d.file_name ?? "Comprobante sin datos")}</span>
             {d.arca_status === "valido" ? <ShieldCheck size={14} className="shrink-0 text-emerald-600" aria-label="Válido en ARCA" /> : null}
           </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
-            <span>{reading ? (d.file_name ?? "Archivo") : docTitle(d)}</span>
-            {d.issue_date ? <span>· {shortDay(d.issue_date, today)}</span> : null}
-            {d.description && d.issuer_name ? <span className="hidden truncate sm:inline">· {d.description}</span> : null}
+          {/* El punto va al final de cada dato: si el renglón se parte, ninguno arranca con un «·» suelto. */}
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-muted-foreground">
+            <span>
+              {reading ? (d.file_name ?? "Archivo") : docTitle(d)}
+              {d.issue_date ? " ·" : ""}
+            </span>
+            {d.issue_date ? (
+              <span>
+                {shortDay(d.issue_date, today)}
+                {d.description && d.issuer_name ? <span className="hidden sm:inline"> ·</span> : null}
+              </span>
+            ) : null}
+            {d.description && d.issuer_name ? <span className="hidden truncate sm:inline">{d.description}</span> : null}
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
@@ -199,7 +210,7 @@ export function DocumentsInbox({
   rows,
   counts,
   query,
-  openDocId,
+  preloadedDoc,
   lists,
   canWrite,
   extraction,
@@ -208,7 +219,8 @@ export function DocumentsInbox({
   rows: DocListItem[];
   counts: Record<View, number>;
   query: string;
-  openDocId: string | null;
+  /** El comprobante de `?doc=`, ya leído por el servidor cuando se entra con el enlace directo. */
+  preloadedDoc?: DocDetail | null;
   lists: ReviewLists;
   canWrite: boolean;
   /** ¿Está configurada la lectura automática? */
@@ -336,15 +348,27 @@ export function DocumentsInbox({
     void upload(files, "archivo");
   };
 
-  const openDoc = (id: string | null) => setParam({ doc: id });
+  // El comprobante abierto vive en la URL (`?doc=`, para poder compartir el enlace) pero se cambia SIN ir al
+  // servidor: con `router.replace` cada apertura esperaba a que la página entera se volviera a armar antes de
+  // mostrar nada. `history.replaceState` actualiza `useSearchParams` en el momento.
+  const docParam = params.get("doc");
+  const openDocId = docParam && UUID_RE.test(docParam) ? docParam : null;
+  const openDoc = (id: string | null) => {
+    const q = new URLSearchParams(window.location.search);
+    if (id) q.set("doc", id);
+    else q.delete("doc");
+    const s = q.toString();
+    window.history.replaceState(null, "", s ? `${window.location.pathname}?${s}` : window.location.pathname);
+  };
   const inbox = docs.filter((d) => d.status === "revisar");
   const reviewIndex = openDocId ? inbox.findIndex((d) => d.id === openDocId) : -1;
+  const remaining = inbox.filter((d) => d.id !== openDocId);
+  /** El que sigue al confirmar o descartar éste. */
+  const upNext = view === "bandeja" && reviewIndex >= 0 ? ((remaining[reviewIndex] ?? remaining[0])?.id ?? null) : null;
   const onChanged = (opts?: { next?: boolean }) => {
     if (opts?.next) {
-      const remaining = inbox.filter((d) => d.id !== openDocId);
-      const next = reviewIndex >= 0 ? (remaining[reviewIndex] ?? remaining[0]) : undefined;
       if (view === "bandeja") setDocs((cur) => cur.filter((d) => d.id !== openDocId));
-      openDoc(view === "bandeja" && next ? next.id : null);
+      openDoc(upNext);
     }
     router.refresh();
   };
@@ -381,17 +405,31 @@ export function DocumentsInbox({
           <div className="flex flex-col items-center gap-4 px-4 py-6 sm:flex-row sm:px-6">
             <TexAvatar mood={dragging ? "wave" : "face"} className="size-16 shrink-0" float />
             <div className="min-w-0 flex-1 text-center sm:text-left">
-              <p className="text-[15px] font-semibold tracking-tight">{dragging ? "Soltalos acá" : "Arrastrá facturas, tickets y boletas acá"}</p>
+              <p className="text-[15px] font-semibold tracking-tight">
+                {dragging ? (
+                  "Soltalos acá"
+                ) : (
+                  <>
+                    {/* En el celular nadie arrastra: se saca la foto. */}
+                    <span className="md:hidden">Sacale una foto a la factura, el ticket o la boleta</span>
+                    <span className="hidden md:inline">Arrastrá facturas, tickets y boletas acá</span>
+                  </>
+                )}
+              </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                 {extraction ? "Tex lee cada uno (proveedor, fecha, importe, rubro) y te lo deja listo para confirmar. PDF o foto; varios a la vez." : "Subilos y cargá los datos de cada uno. PDF o foto; varios a la vez."}
               </p>
             </div>
             <div className="flex w-full flex-wrap justify-center gap-2 sm:w-auto sm:flex-nowrap">
-              <Button type="button" onClick={() => fileRef.current?.click()} className="gap-1.5 bg-indigo-600 text-white hover:bg-indigo-700">
+              {/* La acción principal es la de cada pantalla: la cámara en el celular, los archivos en la compu. */}
+              <Button type="button" onClick={() => cameraRef.current?.click()} className="gap-1.5 bg-indigo-600 text-white hover:bg-indigo-700 md:hidden">
+                <Camera size={16} /> Sacar foto
+              </Button>
+              <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} className="gap-1.5 md:hidden">
                 <UploadCloud size={16} /> Elegir archivos
               </Button>
-              <Button type="button" variant="outline" onClick={() => cameraRef.current?.click()} className="gap-1.5 md:hidden">
-                <Camera size={16} /> Sacar foto
+              <Button type="button" onClick={() => fileRef.current?.click()} className="hidden gap-1.5 bg-indigo-600 text-white hover:bg-indigo-700 md:inline-flex">
+                <UploadCloud size={16} /> Elegir archivos
               </Button>
               <Button type="button" variant="outline" onClick={() => setCaptureOpen(true)} className="hidden gap-1.5 md:inline-flex">
                 <QrCode size={16} /> Desde el celular
@@ -512,7 +550,15 @@ export function DocumentsInbox({
         }}
         onArrived={mergeDocs}
       />
-      <DocumentReview docId={openDocId} lists={lists} onClose={() => openDoc(null)} onChanged={onChanged} position={view === "bandeja" && reviewIndex >= 0 ? { index: reviewIndex, total: inbox.length } : null} />
+      <DocumentReview
+        docId={openDocId}
+        lists={lists}
+        onClose={() => openDoc(null)}
+        onChanged={onChanged}
+        position={view === "bandeja" && reviewIndex >= 0 ? { index: reviewIndex, total: inbox.length } : null}
+        preloaded={preloadedDoc ?? null}
+        upNext={upNext}
+      />
     </div>
   );
 }

@@ -163,8 +163,10 @@ function PickDialog({ line, currency, onClose, onPick }: { line: WsLine; currenc
 /** «Falta en el sistema»: se crea en Caja el movimiento que explica el renglón. */
 function CreateDialog({ line, currency, categories, otherAccounts, onClose, onDone }: { line: WsLine; currency: string; categories: Category[]; otherAccounts: Array<{ id: string; name: string }>; onClose: () => void; onDone: () => void }) {
   const out = line.direction === "out";
-  // Se monta por renglón: lo que se sabe del extracto ya viene puesto.
-  const [kind, setKind] = React.useState<"gasto" | "ingreso" | "transferencia">(() => (line.kind === "transferencia" || line.kind === "retiro" ? "transferencia" : line.direction === "out" ? "gasto" : "ingreso"));
+  // Se monta por renglón: lo que se sabe del extracto ya viene puesto. Plata que entra casi siempre es un cobro
+  // (aunque llegue por transferencia: así pagan los huéspedes); un retiro va a otra cuenta nuestra; el resto de lo
+  // que sale es un gasto. Proponer «transferencia entre cuentas» para todo lo que dice «transferencia» cargaba mal.
+  const [kind, setKind] = React.useState<"gasto" | "ingreso" | "transferencia">(() => (line.direction === "in" ? "ingreso" : line.kind === "retiro" ? "transferencia" : "gasto"));
   const [categoryId, setCategoryId] = React.useState("");
   const [supplier, setSupplier] = React.useState(() => (line.direction === "out" ? (line.counterparty ?? "") : ""));
   const [description, setDescription] = React.useState(() => [line.description, line.direction === "in" ? line.counterparty : null].filter(Boolean).join(" · "));
@@ -449,11 +451,11 @@ export function ReconcileWorkspace({
       </div>
 
       {feesPending.count > 0 && canWrite ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/60 bg-amber-500/10 px-4 py-3">
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-400/60 bg-amber-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-amber-950 dark:text-amber-100">
             <strong>{plural(feesPending.count, "cobro quedó conciliado", "cobros quedaron conciliados")} por lo que pagó el huésped</strong>, pero a la cuenta entró menos: la billetera se quedó {money(feesPending.total, currency)} de comisiones e impuestos. Hasta que no se carguen como gasto, el saldo del sistema va a estar por arriba del real.
           </p>
-          <Button type="button" size="sm" onClick={fees} disabled={busy !== null} className="shrink-0 bg-amber-600 text-white hover:bg-amber-700">
+          <Button type="button" size="sm" onClick={fees} disabled={busy !== null} className="shrink-0 self-start bg-amber-600 text-white hover:bg-amber-700 sm:self-auto">
             {busy === "fees" ? "Cargando…" : "Cargar las comisiones"}
           </Button>
         </div>

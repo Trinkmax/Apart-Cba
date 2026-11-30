@@ -69,7 +69,8 @@ type Form = {
   owner_pays: boolean;
 };
 
-const amountText = (n: number | null) => (n === null || n === undefined ? "" : String(n).replace(".", ","));
+/** Un importe como se escribe acá («96.420», «79.685,95»): lo mismo que después lee `parseAmountInput`. */
+const amountText = (n: number | null) => (n === null || n === undefined ? "" : n.toLocaleString("es-AR", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }));
 
 function toForm(d: AdminDocument): Form {
   return {
@@ -137,6 +138,48 @@ function Field({ label, children, className, hint }: { label: string; children: 
   );
 }
 
+type DetailResult = Awaited<ReturnType<typeof getAdminDocument>>;
+type PayMode = "pagado" | "vincular" | "pendiente";
+
+/** Con qué arranca la pantalla para un comprobante recién leído del servidor. Puro. */
+function seedFrom(d: DocDetail, lists: Pick<ReviewLists, "accounts" | "today">): { form: Form; candidateId: string; payMode: PayMode; accountId: string; paidOn: string } {
+  const exact = d.candidates.find((c) => c.exact);
+  const inCurrency = lists.accounts.filter((a) => a.currency === d.document.currency);
+  return {
+    form: toForm(d.document),
+    candidateId: exact?.id ?? "",
+    payMode: exact ? "vincular" : "pagado",
+    accountId: (inCurrency.find((a) => a.is_expense_default) ?? inCurrency[0] ?? lists.accounts[0])?.id ?? "",
+    paidOn: d.document.issue_date && d.document.issue_date <= lists.today ? d.document.issue_date : lists.today,
+  };
+}
+
+/**
+ * El que sigue en la bandeja se va pidiendo mientras se revisa el actual, y su
+ * foto queda en la caché del navegador: al confirmar, el próximo aparece sin
+ * esperar. Se usa una sola vez y vence al minuto (antes que el enlace firmado).
+ */
+const READY_TTL_MS = 60_000;
+const ready = new Map<string, { at: number; result: Promise<DetailResult> }>();
+
+function warmDocument(id: string): void {
+  const hit = ready.get(id);
+  if (hit && Date.now() - hit.at < READY_TTL_MS) return;
+  const result = getAdminDocument(id);
+  ready.set(id, { at: Date.now(), result });
+  result
+    .then((r) => {
+      if (r.ok && r.fileUrl && r.document.file_mime?.startsWith("image/")) new Image().src = r.fileUrl;
+    })
+    .catch(() => ready.delete(id));
+}
+
+function takeReady(id: string): Promise<DetailResult> | null {
+  const hit = ready.get(id);
+  ready.delete(id);
+  return hit && Date.now() - hit.at < READY_TTL_MS ? hit.result : null;
+}
+
 /**
  * La revisión de un comprobante: el archivo a la izquierda y, a la derecha,
  * lo que Tex leyó, listo para corregir. Un solo botón importante: confirmar.
@@ -147,6 +190,8 @@ export function DocumentReview({
   onClose,
   onChanged,
   position,
+  preloaded,
+  upNext,
 }: {
   docId: string | null;
   lists: ReviewLists;
@@ -154,13 +199,25 @@ export function DocumentReview({
   /** Algo cambió: la lista se refresca. `next` = pasar al siguiente de la bandeja. */
   onChanged: (opts?: { next?: boolean }) => void;
   position?: { index: number; total: number } | null;
+  /** Lo que el servidor ya leyó de este comprobante (se entró con el enlace directo): no se vuelve a pedir. */
+  preloaded?: DocDetail | null;
+  /** El que sigue en la bandeja: se va leyendo mientras se revisa éste. */
+  upNext?: string | null;
 }) {
   return (
     <Sheet open={Boolean(docId)} onOpenChange={(o) => (!o ? onClose() : undefined)}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-[1120px]">
+      {/* Al abrir, el foco va al panel y no al primer campo: en el celular no salta el teclado y una tecla suelta no pisa al proveedor. */}
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-0 p-0 sm:max-w-[1120px]"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }}
+      >
         {/* Se monta por comprobante: al pasar al siguiente, el formulario nace con sus datos. */}
         {docId ? (
-          <ReviewBody key={docId} docId={docId} lists={lists} onChanged={onChanged} position={position ?? null} />
+          <ReviewBody key={docId} docId={docId} lists={lists} onChanged={onChanged} position={position ?? null} preloaded={preloaded?.document.id === docId ? preloaded : null} upNext={upNext ?? null} />
         ) : (
           <SheetHeader className="sr-only">
             <SheetTitle>Comprobante</SheetTitle>
@@ -177,72 +234,130 @@ function ReviewBody({
   lists,
   onChanged,
   position,
+  preloaded,
+  upNext,
 }: {
   docId: string;
   lists: ReviewLists;
   onChanged: (opts?: { next?: boolean }) => void;
   position: { index: number; total: number } | null;
+  preloaded: DocDetail | null;
+  upNext: string | null;
 }) {
-  const [detail, setDetail] = React.useState<DocDetail | null>(null);
+  // Lo que vino con la página decide el arranque UNA vez: después manda lo que la persona edita.
+  const [seed] = React.useState(() => (preloaded ? seedFrom(preloaded, lists) : null));
+  const [detail, setDetail] = React.useState<DocDetail | null>(() => preloaded);
   const [loadError, setLoadError] = React.useState<string | null>(null);
-  const [form, setForm] = React.useState<Form | null>(null);
+  const [form, setForm] = React.useState<Form | null>(seed?.form ?? null);
   const [more, setMore] = React.useState(false);
-  const [payMode, setPayMode] = React.useState<"pagado" | "vincular" | "pendiente">("pagado");
-  const [accountId, setAccountId] = React.useState("");
-  const [paidOn, setPaidOn] = React.useState(lists.today);
-  const [candidateId, setCandidateId] = React.useState("");
+  const [payMode, setPayMode] = React.useState<PayMode>(seed?.payMode ?? "pagado");
+  const [accountId, setAccountId] = React.useState(seed?.accountId ?? "");
+  const [paidOn, setPaidOn] = React.useState(seed?.paidOn ?? lists.today);
+  const [candidateId, setCandidateId] = React.useState(seed?.candidateId ?? "");
   const [busy, setBusy] = React.useState<null | "save" | "confirm" | "discard" | "verify" | "retry" | "pay" | "unlink">(null);
 
-  /** Pone en pantalla lo que devolvió el servidor (el formulario se rearma con los datos guardados). */
-  const applyDetail = React.useCallback(
-    (r: Awaited<ReturnType<typeof getAdminDocument>>) => {
-      if (!r.ok) {
-        setLoadError(r.error);
-        return;
-      }
-      setLoadError(null);
-      setDetail(r);
-      setForm(toForm(r.document));
-      setMore(false);
-      const exact = r.candidates.find((c) => c.exact);
-      setCandidateId(exact?.id ?? "");
-      setPayMode(exact ? "vincular" : "pagado");
-      const inCurrency = lists.accounts.filter((a) => a.currency === r.document.currency);
-      setAccountId((inCurrency.find((a) => a.is_expense_default) ?? inCurrency[0] ?? lists.accounts[0])?.id ?? "");
-      setPaidOn(r.document.issue_date && r.document.issue_date <= lists.today ? r.document.issue_date : lists.today);
-    },
-    [lists.accounts, lists.today],
-  );
+  // Las listas cambian de identidad con cada refresco de la página (termina una subida, llega una foto del
+  // celular). Si el pedido dependiera de ellas, cada refresco volvería a traer el comprobante y pisaría lo que se
+  // está corrigiendo: se leen de una referencia.
+  const listsRef = React.useRef(lists);
+  React.useEffect(() => {
+    listsRef.current = lists;
+  }, [lists]);
+  /** Lo que la persona tocó: cuando Tex termina de leer, su lectura no se lo pisa. */
+  const touched = React.useRef(new Set<keyof Form>());
+  const payTouched = React.useRef(false);
+
+  /**
+   * Pone en pantalla lo que devolvió el servidor. `keepTyped`: es una relectura
+   * (Tex terminó de leer mientras la persona completaba), así que lo tipeado queda.
+   */
+  const applyDetail = React.useCallback((r: DetailResult, opts: { keepTyped?: boolean } = {}) => {
+    if (!r.ok) {
+      setLoadError(r.error);
+      return;
+    }
+    const s = seedFrom(r, listsRef.current);
+    const typed = opts.keepTyped ? [...touched.current] : [];
+    if (!opts.keepTyped) touched.current.clear();
+    setLoadError(null);
+    setDetail(r);
+    setForm((cur) => (cur && typed.length ? ({ ...s.form, ...Object.fromEntries(typed.map((k) => [k, cur[k]])) } as Form) : s.form));
+    if (!payTouched.current) {
+      setCandidateId(s.candidateId);
+      setPayMode(s.payMode);
+      setAccountId(s.accountId);
+      setPaidOn(s.paidOn);
+    } else {
+      // Lo que la persona eligió queda; sólo se suelta un gasto de Caja que ya no es candidato.
+      setCandidateId((cur) => (r.candidates.some((c) => c.id === cur) ? cur : s.candidateId));
+    }
+  }, []);
+
   const load = React.useCallback(
     (id: string) =>
       getAdminDocument(id)
-        .then(applyDetail)
-        .catch((e) => toastActionFailure(e, "No se pudo abrir el comprobante")),
+        .then((r) => {
+          // Con el comprobante ya en pantalla, un error de relectura se avisa sin taparlo (el cartel sólo se ve si no hay nada cargado).
+          if (!r.ok) toast.error(r.error);
+          applyDetail(r);
+        })
+        .catch((e) => {
+          setLoadError("No se pudo abrir el comprobante. Revisá la conexión y probá de nuevo.");
+          toastActionFailure(e, "No se pudo abrir el comprobante");
+        }),
     [applyDetail],
   );
 
+  // El primer pedido (salvo que el comprobante ya haya venido con la página, o que se haya ido leyendo antes).
+  const [needsFetch] = React.useState(() => !preloaded);
   React.useEffect(() => {
+    if (!needsFetch) return;
     let cancelled = false;
-    getAdminDocument(docId)
+    (takeReady(docId) ?? getAdminDocument(docId))
       .then((r) => {
         if (!cancelled) applyDetail(r);
       })
-      .catch((e) => toastActionFailure(e, "No se pudo abrir el comprobante"));
+      .catch((e) => {
+        if (cancelled) return;
+        setLoadError("No se pudo abrir el comprobante. Revisá la conexión y probá de nuevo.");
+        toastActionFailure(e, "No se pudo abrir el comprobante");
+      });
     return () => {
       cancelled = true;
     };
-  }, [docId, applyDetail]);
+  }, [docId, needsFetch, applyDetail]);
 
-  // Mientras Tex lo lee, se vuelve a mirar cada 2,5 s.
+  // Mientras Tex lo lee, se vuelve a mirar cada 2,5 s. Hasta que termina no se toca nada de la pantalla:
+  // la persona puede ir completando, y lo que escribió queda cuando llega la lectura.
   const reading = detail?.document.status === "procesando";
   React.useEffect(() => {
     if (!reading) return;
-    const t = setInterval(() => void load(docId), 2500);
+    const t = setInterval(() => {
+      getAdminDocument(docId)
+        .then((r) => {
+          if (r.ok && r.document.status !== "procesando") applyDetail(r, { keepTyped: true });
+        })
+        .catch(() => undefined);
+    }, 2500);
     return () => clearInterval(t);
-  }, [reading, docId, load]);
+  }, [reading, docId, applyDetail]);
+
+  // Con éste ya en pantalla, se va trayendo el que sigue.
+  const loaded = detail !== null;
+  React.useEffect(() => {
+    if (loaded && upNext) warmDocument(upNext);
+  }, [loaded, upNext]);
 
   const doc = detail?.document ?? null;
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => {
+    touched.current.add(k);
+    setForm((f) => (f ? { ...f, [k]: v } : f));
+  };
+  /** Un cambio en «cómo se pagó» hecho a mano: una relectura no lo vuelve a decidir. */
+  const byHand = <T,>(setter: (v: T) => void) => (v: T) => {
+    payTouched.current = true;
+    setter(v);
+  };
   const run = async (kind: NonNullable<typeof busy>, fn: () => Promise<void>) => {
     setBusy(kind);
     try {
@@ -364,14 +479,27 @@ function ReviewBody({
           </SheetDescription>
         </SheetHeader>
 
-        {loadError ? (
-          <div className="p-6 text-[13.5px] text-rose-600">{loadError}</div>
+        {loadError && (!doc || !form) ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+            <p className="max-w-sm text-[13.5px] text-rose-600">{loadError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setLoadError(null);
+                void load(docId);
+              }}
+            >
+              Reintentar
+            </Button>
+          </div>
         ) : !doc || !form ? (
           <div className="flex flex-1 items-center justify-center text-muted-foreground">
             <Loader2 className="animate-spin" size={20} />
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
+          <div className="grid grid-cols-1 min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
             {/* El archivo */}
             <div className="relative min-h-[38vh] border-b bg-muted/40 lg:min-h-0 lg:border-b-0 lg:border-r">
               {detail?.fileUrl ? (
@@ -595,7 +723,11 @@ function ReviewBody({
                       {doc.direction === "recibido" ? (
                         <>
                           <Field label="Depto (si el gasto es de uno)">
-                            <UnitCombobox units={lists.units} value={form.unit_id} onChange={(id) => setForm((f) => (f ? { ...f, unit_id: id, owner_pays: id ? f.owner_pays : false } : f))} allowEmpty emptyLabel="Ninguno: es del negocio" placeholder="Elegí un depto" />
+                            <UnitCombobox units={lists.units} value={form.unit_id} onChange={(id) => {
+                                touched.current.add("unit_id");
+                                touched.current.add("owner_pays");
+                                setForm((f) => (f ? { ...f, unit_id: id, owner_pays: id ? f.owner_pays : false } : f));
+                              }} allowEmpty emptyLabel="Ninguno: es del negocio" placeholder="Elegí un depto" />
                           </Field>
                           {form.unit_id ? (
                             <label className="flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2 text-[13px]">
@@ -662,7 +794,7 @@ function ReviewBody({
                           ...(doc.status === "confirmado" ? [] : ([["pendiente", "Todavía no"]] as const)),
                         ] as ReadonlyArray<readonly ["pagado" | "vincular" | "pendiente", string]>
                       ).map(([k, label]) => (
-                        <button key={k} type="button" onClick={() => setPayMode(k)} className={cn("rounded-md px-2 py-1.5 transition-colors", payMode === k ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                        <button key={k} type="button" onClick={() => byHand(setPayMode)(k)} className={cn("rounded-md px-2 py-1.5 transition-colors", payMode === k ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                           {label}
                         </button>
                       ))}
@@ -670,7 +802,7 @@ function ReviewBody({
                     {payMode === "pagado" ? (
                       <div className="grid grid-cols-[minmax(0,1fr)_9.5rem] gap-2">
                         <Field label="Salió de">
-                          <Select value={accountId} onValueChange={setAccountId}>
+                          <Select value={accountId} onValueChange={byHand(setAccountId)}>
                             <SelectTrigger>
                               <SelectValue placeholder="Elegí la cuenta" />
                             </SelectTrigger>
@@ -684,7 +816,7 @@ function ReviewBody({
                           </Select>
                         </Field>
                         <Field label="El día">
-                          <Input type="date" value={paidOn} max={lists.today} onChange={(e) => setPaidOn(e.target.value)} />
+                          <Input type="date" value={paidOn} max={lists.today} onChange={(e) => byHand(setPaidOn)(e.target.value)} />
                         </Field>
                         {currencyMismatch ? <p className="col-span-2 text-[12px] text-rose-600">Esa cuenta es en {payAccount?.currency} y el comprobante en {form.currency}: elegí una cuenta en {form.currency}.</p> : null}
                       </div>
@@ -694,7 +826,7 @@ function ReviewBody({
                           {detail.candidates.map((c) => (
                             <li key={c.id}>
                               <label className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-[12.5px] transition-colors", candidateId === c.id ? "border-indigo-500 bg-indigo-500/5" : "hover:bg-muted/50")}>
-                                <input type="radio" name="candidate" checked={candidateId === c.id} onChange={() => setCandidateId(c.id)} className="accent-indigo-600" />
+                                <input type="radio" name="candidate" checked={candidateId === c.id} onChange={() => byHand(setCandidateId)(c.id)} className="accent-indigo-600" />
                                 <span className="min-w-0 flex-1">
                                   <span className="block truncate font-medium">{c.description ?? "Gasto"}</span>
                                   <span className="block text-muted-foreground">

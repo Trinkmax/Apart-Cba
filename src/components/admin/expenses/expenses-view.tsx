@@ -130,7 +130,7 @@ function NewExpenseDialog({ open, onOpenChange, categories, accounts, units, sup
               <Input id="exp-date" type="date" value={paidOn} max={today} onChange={(e) => setPaidOn(e.target.value)} className="h-11" />
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>Rubro</Label>
               <Select value={categoryId || NONE} onValueChange={(v) => setCategoryId(v === NONE ? "" : v)}>
@@ -172,7 +172,7 @@ function NewExpenseDialog({ open, onOpenChange, categories, accounts, units, sup
               </Select>
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="exp-supplier">Proveedor (opcional)</Label>
               <Input id="exp-supplier" value={supplier} onChange={(e) => setSupplier(e.target.value)} list="exp-suppliers" placeholder="A quién se le pagó" maxLength={160} />
@@ -500,11 +500,13 @@ export function ExpensesView({
                 </button>
               );
               return (
-                <li key={r.id} className="flex items-center gap-3 px-3 py-2.5 sm:px-4">
-                  <span className="w-10 shrink-0 text-center text-[11.5px] leading-tight text-muted-foreground tabular-nums">{shortDay(r.ymd, today)}</span>
+                <li key={r.id} className="flex items-start gap-3 px-3 py-2.5 sm:items-center sm:px-4">
+                  {/* En el celular la fecha baja al renglón de datos: el ancho es para leer qué se pagó. */}
+                  <span className="hidden w-10 shrink-0 text-center text-[11.5px] leading-tight text-muted-foreground tabular-nums sm:block">{shortDay(r.ymd, today)}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-medium">{r.description ?? r.supplier_name ?? r.category_name ?? "Gasto"}</p>
+                    <p className="line-clamp-2 text-[13.5px] font-medium leading-snug sm:line-clamp-1">{r.description ?? r.supplier_name ?? r.category_name ?? "Gasto"}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
+                      <span className="tabular-nums sm:hidden">{shortDay(r.ymd, today)}</span>
                       {editable ? (
                         <CategoryPicker categories={categories} value={r.category_id} onPick={(id) => void pickCategory(r, id)}>
                           {chip}
@@ -519,7 +521,7 @@ export function ExpensesView({
                       {r.managed_by ? <span className="rounded-full bg-muted px-1.5 py-0.5">{r.managed_by === "alquileres" ? "Alquileres" : "Ticket"}</span> : null}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                     {r.document_id ? (
                       <Link href={adminHref.document(r.document_id)} title="Ver el comprobante" className="rounded-full p-1.5 text-emerald-600 transition-colors hover:bg-emerald-500/10">
                         <FileCheck2 size={16} />
@@ -529,7 +531,7 @@ export function ExpensesView({
                         <Paperclip size={15} />
                       </Link>
                     ) : null}
-                    <span className="w-[6.5rem] text-right text-[13.5px] font-semibold tabular-nums sm:w-28">{money(r.amount, r.currency)}</span>
+                    <span className="whitespace-nowrap text-right text-[13.5px] font-semibold tabular-nums sm:w-28">{money(r.amount, r.currency)}</span>
                     {canDelete && !r.managed_by ? (
                       <button type="button" onClick={() => void remove(r)} className="hidden rounded-full p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-rose-600 sm:block" aria-label="Borrar gasto">
                         <Trash2 size={14} />

@@ -156,7 +156,7 @@ export function SetupWizard({
           Se van a crear <strong className="text-foreground">{categoryCount} rubros de gasto</strong> para ordenar todo (los podés cambiar después)
           {unassigned > 0 ? ` · ${unassigned} ${unassigned === 1 ? "cuenta queda" : "cuentas quedan"} sin titular` : ""}.
         </p>
-        <Button onClick={submit} disabled={pending} className="gap-2">
+        <Button onClick={submit} disabled={pending} className="gap-2 bg-indigo-600 text-white hover:bg-indigo-700">
           {pending ? "Guardando…" : "Dejar lista la Administración"}
         </Button>
       </div>
