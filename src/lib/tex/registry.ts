@@ -8,9 +8,17 @@ import { can, isAdminLevel } from "@/lib/permissions";
 import type { UserRole } from "@/lib/types/database";
 import type { TexTool } from "./tool";
 
-/** Las herramientas que el rol puede usar, en el orden de la lista (orden fijo = caché estable). */
-export function toolsForRole(tools: readonly TexTool[], role: UserRole): TexTool[] {
+/** Los módulos que la organización tiene encendidos (deciden qué herramientas existen). */
+export type ToolModules = { admin?: boolean };
+
+/**
+ * Las herramientas que el rol puede usar, en el orden de la lista (orden fijo
+ * = caché estable). Las de un módulo sólo aparecen si la organización lo tiene.
+ */
+export function toolsForRole(tools: readonly TexTool[], role: UserRole, modules: ToolModules = {}): TexTool[] {
   return tools.filter((t) => {
+    if (t.module === "admin" && !modules.admin) return false;
+    if (t.hiddenWithModule === "admin" && modules.admin) return false;
     if (t.roles && !t.roles.includes(role)) return false;
     if (t.adminLevel && !isAdminLevel(role)) return false;
     if (t.resource === "*") return true;

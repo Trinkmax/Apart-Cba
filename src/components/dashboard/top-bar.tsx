@@ -63,6 +63,7 @@ export function TopBar({
       <DesktopSectionNav
         role={currentRole}
         rentalsEnabled={currentOrg.rentals_enabled}
+        adminEnabled={currentOrg.admin_enabled}
         pendingRequests={pendingRequests}
         canViewChannels={can(currentRole, "channels", "view")}
       />
@@ -71,6 +72,7 @@ export function TopBar({
       <CommandPalette
         role={currentRole}
         rentalsEnabled={currentOrg.rentals_enabled}
+        adminEnabled={currentOrg.admin_enabled}
         texEnabled={currentOrg.tex_enabled}
       />
 

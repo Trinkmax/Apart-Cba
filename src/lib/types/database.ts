@@ -223,6 +223,11 @@ export interface Organization {
   tex_enabled: boolean;
   /** Tope de gasto mensual de Tex en USD. Migración 081. */
   tex_monthly_budget_usd: number;
+  /**
+   * Módulo Administración (gastos, comprobantes, ARCA, Mercado Pago,
+   * conciliación). Lo prende el superadmin. Migración 084.
+   */
+  admin_enabled: boolean;
   /** NOT NULL mientras conserve los datos de ejemplo del alta. NULL una vez vaciados. */
   demo_data_seeded_at: string | null;
   trial_expires_at: string | null;
@@ -707,6 +712,8 @@ export interface CashAccount {
   display_order: number | null;
   /** Cuenta por defecto del botón rápido "Registrar gasto" (gastos corrientes). Máx. una por org. */
   is_expense_default: boolean;
+  /** De quién es la cuenta (la sociedad o una persona): `admin_entities`. Migración 084. */
+  entity_id?: string | null;
   created_at: string;
 }
 
@@ -729,6 +736,10 @@ export interface CashMovement {
   created_at: string;
   created_by: string | null;
   billable_to: CashBillableTo;
+  /** Rubro fino del gasto (`admin_categories`). Módulo Administración, migración 084. */
+  admin_category_id?: string | null;
+  /** Proveedor (`admin_suppliers`). Módulo Administración, migración 084. */
+  supplier_id?: string | null;
 }
 
 export interface CashTransfer {

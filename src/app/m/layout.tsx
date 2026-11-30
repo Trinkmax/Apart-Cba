@@ -138,6 +138,7 @@ export default async function MobileLayout({ children }: { children: React.React
       <AppHeader
         role={role}
         rentalsEnabled={organization.rentals_enabled}
+        adminEnabled={organization.admin_enabled}
         notifications={session.notifications}
         unreadCount={session.unreadCount}
       />
@@ -173,6 +174,7 @@ export default async function MobileLayout({ children }: { children: React.React
     <MobileShell
       role={role}
       rentalsEnabled={organization.rentals_enabled}
+      adminEnabled={organization.admin_enabled}
       texEnabled={organization.tex_enabled}
       userId={session.userId}
       user={{

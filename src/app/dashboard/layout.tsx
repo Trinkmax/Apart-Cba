@@ -100,6 +100,7 @@ export default async function DashboardLayout({
           <AppHeader
             role={role}
             rentalsEnabled={organization.rentals_enabled}
+            adminEnabled={organization.admin_enabled}
             notifications={notifications}
             unreadCount={unreadCount}
             subtabBadges={pendingRequests > 0 ? { solicitudes: pendingRequests } : undefined}
@@ -121,6 +122,7 @@ export default async function DashboardLayout({
         <MobileShell
           role={role}
           rentalsEnabled={organization.rentals_enabled}
+          adminEnabled={organization.admin_enabled}
           texEnabled={organization.tex_enabled}
           userId={session.userId}
           user={{

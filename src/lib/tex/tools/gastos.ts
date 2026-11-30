@@ -70,6 +70,8 @@ export const registrarGasto = defineWrite({
   payload: payloadSchema,
   resource: "cash",
   action: "create",
+  // Con Administración encendida la reemplaza `cargar_gasto` (rubro y proveedor): dos parecidas confunden.
+  hiddenWithModule: "admin",
   async propose(input) {
     const account = await resolveAccount(input.cuenta, { currency: input.moneda, preferExpenseDefault: true });
     if (account.ok !== true) return account;

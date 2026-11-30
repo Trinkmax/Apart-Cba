@@ -39,16 +39,18 @@ const HIT_LABEL: Record<GlobalSearchHit["kind"], string> = {
 export function CommandPalette({
   role,
   rentalsEnabled,
+  adminEnabled,
   texEnabled,
 }: {
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
   texEnabled: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled }), [role, rentalsEnabled]);
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
   const screens = React.useMemo(() => reachableScreens(ctx).filter((s) => role === "limpieza" || role === "mantenimiento" || !s.href.startsWith("/m")), [ctx, role]);
   const [result, setResult] = React.useState<{ q: string; hits: GlobalSearchHit[] } | null>(null);
   const q = query.trim();

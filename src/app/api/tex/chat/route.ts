@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
     profile: session.profile,
     conversationId: conv.id,
   });
-  const tools = toolsForRole(TEX_TOOLS, role);
+  const tools = toolsForRole(TEX_TOOLS, role, { admin: Boolean(organization.admin_enabled) });
   const userContent: BetaContentBlockParam[] = [
     { type: "text", text: turnContext(ctx, body.pathname) },
     { type: "text", text: body.message },

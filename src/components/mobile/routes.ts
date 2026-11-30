@@ -38,6 +38,7 @@ export type IconKey =
   | "propietarios"
   | "unidades"
   | "tradicionales"
+  | "administracion"
   | "canales"
   | "avisos"
   | "configuracion"
@@ -72,7 +73,7 @@ export type ScreenLink = {
   /** Permiso para verla (`can(role, resource, "view")`). "*" = cualquiera. */
   resource?: Resource | "*";
   /** Módulo que se enciende por organización. */
-  module?: "rentals";
+  module?: "rentals" | "admin";
   /** Sólo admin/recepción (Configuración). */
   adminOnly?: boolean;
   /** Palabras extra para el buscador de «Más». */
@@ -86,6 +87,8 @@ export type MoreGroup = { id: string; title: string; rows: ScreenLink[] };
 export type ShellContext = {
   role: UserRole;
   rentalsEnabled: boolean;
+  /** Módulo Administración (gastos, comprobantes, ARCA, Mercado Pago). Migración 084. */
+  adminEnabled?: boolean;
 };
 
 export type RouteMeta = {
@@ -230,6 +233,15 @@ const S = {
     module: "rentals",
     keywords: "alquileres contratos inquilinos cobranzas",
   },
+  administracion: {
+    id: "administracion",
+    href: "/dashboard/administracion",
+    label: "Administración",
+    icon: "administracion",
+    resource: "administracion",
+    module: "admin",
+    keywords: "gastos comprobantes facturas boletas proveedores arca afip mercado pago conciliación impuestos sociedad",
+  },
   canales: {
     id: "canales",
     href: "/dashboard/canales",
@@ -322,7 +334,7 @@ const STAFF_TABS: readonly MobileTab[] = [
 
 // Mensajes (CRM) no va: salió del sidebar y en 30 días no tuvo un solo mensaje.
 const STAFF_MORE: readonly MoreGroup[] = [
-  { id: "negocio", title: "Tu negocio", rows: [S.unidades, S.tradicionales, S.canales, S.avisos] },
+  { id: "negocio", title: "Tu negocio", rows: [S.unidades, S.tradicionales, S.administracion, S.canales, S.avisos] },
   { id: "equipo", title: "El equipo", rows: [S.consejos, S.configuracion] },
 ];
 
@@ -355,6 +367,7 @@ const MORE_TAB: MobileTab = { id: "mas", href: "#mas", label: "Más", icon: "mas
 
 export function isAllowed(link: ScreenLink, ctx: ShellContext): boolean {
   if (link.module === "rentals" && !ctx.rentalsEnabled) return false;
+  if (link.module === "admin" && !ctx.adminEnabled) return false;
   if (link.adminOnly && !isAdminLevel(ctx.role)) return false;
   if (link.resource && link.resource !== "*" && !can(ctx.role, link.resource, "view")) return false;
   // El propietario sólo ve las pantallas de su lista blanca.
@@ -502,6 +515,13 @@ const SUB_TITLES: Array<[RegExp, string]> = [
   [/^\/dashboard\/alquileres\/cobranzas$/, "Cobranzas"],
   [/^\/dashboard\/alquileres\/comprobantes$/, "Comprobantes"],
   [/^\/dashboard\/alquileres\/ajustes$/, "Ajustes"],
+  [/^\/dashboard\/administracion\/gastos$/, "Gastos"],
+  [/^\/dashboard\/administracion\/comprobantes$/, "Comprobantes"],
+  [/^\/dashboard\/administracion\/cuentas$/, "Cuentas"],
+  [/^\/dashboard\/administracion\/conciliacion\/[^/]+$/, "Conciliar cuenta"],
+  [/^\/dashboard\/administracion\/conciliacion$/, "Conciliación"],
+  [/^\/dashboard\/administracion\/facturacion$/, "Facturación"],
+  [/^\/dashboard\/administracion\/ajustes$/, "Ajustes"],
   [/^\/dashboard\/crm\/.+$/, "Mensajes"],
   [/^\/m\/mantenimiento\/[^/]+$/, "Ticket"],
   [/^\/m\/consejos\/[^/]+$/, "Consejos"],

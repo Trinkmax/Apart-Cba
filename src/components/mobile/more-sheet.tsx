@@ -50,6 +50,7 @@ import { closeMore, openTex, originOf, useMoreOpen, useShellPathname } from "./s
 export type MoreSheetProps = {
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
   texEnabled: boolean;
   user: { fullName: string; email?: string | null; avatarUrl?: string | null };
   org: { id: string; name: string };
@@ -137,9 +138,9 @@ function markScroll(mark: HTMLSpanElement | null): (() => void) | undefined {
   return () => io.disconnect();
 }
 
-function MoreContent({ role, rentalsEnabled, texEnabled, user, org, memberships, unreadCount }: MoreSheetProps) {
+function MoreContent({ role, rentalsEnabled, adminEnabled, texEnabled, user, org, memberships, unreadCount }: MoreSheetProps) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled }), [role, rentalsEnabled]);
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
   const groups = React.useMemo(() => moreGroups(ctx), [ctx]);
   const current = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const [query, setQuery] = React.useState("");

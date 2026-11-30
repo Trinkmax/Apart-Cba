@@ -13,6 +13,7 @@ import { READ_TOOLS } from "./read";
 import { ofrecerOpciones } from "./opciones";
 import { estadoCanales } from "./read/canales";
 import { WRITE_TOOLS } from "./write";
+import { ADMIN_TOOLS } from "./admin";
 
 export const TEX_TOOLS: readonly TexTool[] = [
   // Lectura: el día primero (lo más preguntado), después el resto.
@@ -28,6 +29,9 @@ export const TEX_TOOLS: readonly TexTool[] = [
   // juego de herramientas es parte de lo que se compara); `drop_block` hace que
   // se descarten en vez de fallar, así que cuesta una vez por conversación.
   estadoCanales,
+  // Administración (30/11/2026): sólo para las organizaciones con el módulo
+  // encendido (`module: "admin"`). Al final, como todo lo que se agrega.
+  ...ADMIN_TOOLS,
 ];
 
 export function findTool(name: string): TexTool | undefined {

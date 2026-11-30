@@ -28,6 +28,7 @@ export function buildToolContext(opts: {
       timezone: tz,
       currency: opts.organization.default_currency || "ARS",
       rentalsEnabled: Boolean(opts.organization.rentals_enabled),
+      adminEnabled: Boolean(opts.organization.admin_enabled),
     },
     user: {
       id: opts.userId,
@@ -51,7 +52,7 @@ export function turnContext(ctx: ToolContext, pathname: string | null | undefine
   }).format(new Date());
   let screen: string | null = null;
   if (pathname && pathname.startsWith("/")) {
-    const meta = routeMeta(pathname, { role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled });
+    const meta = routeMeta(pathname, { role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled });
     screen = `${meta.title} (${pathname.slice(0, 120)})`;
   }
   return contextBlock({

@@ -27,15 +27,16 @@ import { usePreviousScreen, useShellPathname } from "./shell-store";
 export type AppHeaderProps = {
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
   notifications: Notification[];
   unreadCount: number;
   /** Números en las sub-pestañas (Solicitudes sin responder). */
   subtabBadges?: Record<string, number>;
 };
 
-export function AppHeader({ role, rentalsEnabled, notifications, unreadCount, subtabBadges }: AppHeaderProps) {
+export function AppHeader({ role, rentalsEnabled, adminEnabled, notifications, unreadCount, subtabBadges }: AppHeaderProps) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled }), [role, rentalsEnabled]);
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const ref = React.useRef<HTMLElement>(null);
   const [scrolled, setScrolled] = React.useState(false);

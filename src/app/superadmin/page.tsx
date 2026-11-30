@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { CreateOrgDialog } from "@/components/superadmin/create-org-dialog";
 import { formatDate } from "@/lib/format";
 import { TexToggle } from "@/components/superadmin/tex-toggle";
+import { AdminModuleToggle } from "@/components/superadmin/admin-module-toggle";
 
 export default async function SuperadminHome() {
   const orgs = await listAllOrganizations();
@@ -54,6 +55,7 @@ export default async function SuperadminHome() {
                 <div className="flex items-center gap-1"><Calendar size={11} /> {formatDate(o.created_at, "MMM yyyy")}</div>
               </div>
               <TexToggle orgId={o.id} enabled={o.tex_enabled} />
+              <AdminModuleToggle orgId={o.id} enabled={o.admin_enabled} />
             </Card>
           ))}
         </div>

@@ -25,6 +25,7 @@ import { TexOrb } from "./tex-orb";
 export type MobileShellProps = {
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
   texEnabled: boolean;
   userId: string;
   user: { fullName: string; firstName: string; email?: string | null; avatarUrl?: string | null };
@@ -36,7 +37,10 @@ export type MobileShellProps = {
 
 export function MobileShell(p: MobileShellProps) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role: p.role, rentalsEnabled: p.rentalsEnabled }), [p.role, p.rentalsEnabled]);
+  const ctx = React.useMemo<ShellContext>(
+    () => ({ role: p.role, rentalsEnabled: p.rentalsEnabled, adminEnabled: p.adminEnabled }),
+    [p.role, p.rentalsEnabled, p.adminEnabled],
+  );
   const tabs = React.useMemo(() => mobileTabs(ctx), [ctx]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const showTex = p.texEnabled && p.role !== "owner_view";
@@ -123,13 +127,14 @@ export function MobileShell(p: MobileShellProps) {
       <MoreSheet
         role={p.role}
         rentalsEnabled={p.rentalsEnabled}
+        adminEnabled={p.adminEnabled}
         texEnabled={showTex}
         user={p.user}
         org={p.org}
         memberships={p.memberships}
         unreadCount={p.unreadCount}
       />
-      {showTex ? <TexSheet firstName={p.user.firstName} role={p.role} rentalsEnabled={p.rentalsEnabled} /> : null}
+      {showTex ? <TexSheet firstName={p.user.firstName} role={p.role} rentalsEnabled={p.rentalsEnabled} adminEnabled={p.adminEnabled} /> : null}
     </>
   );
 }

@@ -60,14 +60,24 @@ export async function POST(req: Request) {
   // el tick de pg_cron (no en los disparos inmediatos de las acciones). Nunca
   // tira el cron: el barrido atrapa sus propios errores.
   let webRequests: Awaited<ReturnType<typeof sweepWebRequests>> | null = null;
+  // Administración: traer lo nuevo de las cuentas de Mercado Pago conectadas
+  // (cada conexión, como mucho cada media hora; de a pocas por vuelta). Igual
+  // que el barrido de arriba: sólo en el tick y nunca tira el cron.
+  let mercadoPago: { synced: number; failed: number } | null = null;
   if (url.searchParams.get("immediate") !== "1") {
     try {
       webRequests = await sweepWebRequests();
     } catch (err) {
       console.error("[from-pg/web-requests]", err);
     }
+    try {
+      const { runMpBackgroundSync } = await import("@/lib/admin/server/mp");
+      mercadoPago = await runMpBackgroundSync(2);
+    } catch (err) {
+      console.error("[from-pg/mercado-pago]", err);
+    }
   }
-  return NextResponse.json({ ok: true, ...result, web_requests: webRequests });
+  return NextResponse.json({ ok: true, ...result, web_requests: webRequests, mercado_pago: mercadoPago });
 }
 
 export async function GET(req: Request) {

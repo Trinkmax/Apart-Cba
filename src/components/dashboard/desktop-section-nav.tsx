@@ -21,16 +21,18 @@ import { useShellPathname } from "@/components/mobile/shell-store";
 export function DesktopSectionNav({
   role,
   rentalsEnabled,
+  adminEnabled,
   pendingRequests,
   canViewChannels,
 }: {
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
   pendingRequests: number;
   canViewChannels: boolean;
 }) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled }), [role, rentalsEnabled]);
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const nav = React.useMemo(() => desktopNav(ctx), [ctx]);
   const section = nav.sections.find((s) => s.id === meta.tab) ?? null;

@@ -50,8 +50,8 @@ interface AppSidebarProps {
 export function AppSidebar({ currentOrg, currentRole, memberships, pendingRequests = 0 }: AppSidebarProps) {
   const pathname = useShellPathname();
   const ctx = React.useMemo<ShellContext>(
-    () => ({ role: currentRole, rentalsEnabled: currentOrg.rentals_enabled }),
-    [currentRole, currentOrg.rentals_enabled],
+    () => ({ role: currentRole, rentalsEnabled: currentOrg.rentals_enabled, adminEnabled: currentOrg.admin_enabled }),
+    [currentRole, currentOrg.rentals_enabled, currentOrg.admin_enabled],
   );
   const nav = React.useMemo(() => desktopNav(ctx), [ctx]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);

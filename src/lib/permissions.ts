@@ -26,7 +26,9 @@ export type Resource =
   | "date_marks"
   | "unit_tips"
   /** Alquileres tradicionales (contratos, cobranzas, rendiciones). Migración 068. */
-  | "rentals";
+  | "rentals"
+  /** Administración (gastos, comprobantes, ARCA, Mercado Pago, conciliación). Migración 084. */
+  | "administracion";
 
 export function can(role: UserRole, resource: Resource, action: Action = "view"): boolean {
   const perms = DEFAULT_ROLE_PERMISSIONS[role];

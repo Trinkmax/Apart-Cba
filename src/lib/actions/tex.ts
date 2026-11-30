@@ -168,7 +168,7 @@ export async function confirmTexAction(actionId: string): Promise<{ ok: true; ac
     return { ok: false, error: "Esta acción ya no existe.", action: view };
   }
   // El rol puede haber cambiado desde que se propuso.
-  if (toolsForRole([tool], c.role).length === 0) {
+  if (toolsForRole([tool], c.role, { admin: Boolean(c.organization.admin_enabled) }).length === 0) {
     const view = await finish("failed", { error: "Ya no tenés permiso para esto." });
     await noteOutcome(row, "failed", "Sin permiso.");
     return { ok: false, error: "Ya no tenés permiso para esto.", action: view };

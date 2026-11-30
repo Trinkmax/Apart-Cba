@@ -50,7 +50,15 @@ const SYNONYMS: Record<string, string[]> = {
   ventas: ["resultados"],
   rendiciones: ["liquidaciones"],
   saldos: ["caja"],
-  gastos: ["caja"],
+  gastos: ["administracion", "caja"],
+  comprobantes: ["administracion"],
+  facturas: ["administracion"],
+  boletas: ["administracion"],
+  proveedores: ["administracion"],
+  conciliacion: ["administracion"],
+  arca: ["administracion"],
+  afip: ["administracion"],
+  impuestos: ["administracion"],
   cobros: ["caja"],
   movimientos: ["caja"],
   limpiezas: ["limpieza"],
@@ -101,7 +109,7 @@ export const abrirPantalla = defineRead({
   resource: "*",
   action: "view",
   async run(input, ctx) {
-    const screens = reachableScreens({ role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled });
+    const screens = reachableScreens({ role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled });
     const qWords = words(input.pantalla);
     const ranked = screens
       .map((s) => ({ s, score: score(s, qWords) }))

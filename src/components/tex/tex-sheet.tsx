@@ -11,10 +11,12 @@ import {
   ChevronRight,
   Loader2,
   Mic,
+  Paperclip,
   SquarePen,
   Square,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useMounted } from "@/lib/ui/use-mounted";
 import type { UserRole } from "@/lib/types/database";
@@ -26,6 +28,12 @@ import { TexCardView } from "./tex-cards";
 import { TexMarkdown } from "./tex-markdown";
 import { TexProposal } from "./tex-proposal";
 import { useTexChat, type ChatMessage, type LivePart } from "./use-tex-chat";
+
+/**
+ * Un comprobante mandado por el chat viaja como una marca al final del
+ * mensaje (el id es para Tex; la persona ve sólo el nombre del archivo).
+ */
+const DOC_MARK = /\s*\[comprobante:[0-9a-f-]{36}\]/gi;
 
 /*
  * La hoja de Tex (nov-2026).
@@ -45,10 +53,13 @@ function isPhone() {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
 }
 
-function suggestionsFor(pathname: string, role: UserRole, rentalsEnabled: boolean): string[] {
+function suggestionsFor(pathname: string, role: UserRole, rentalsEnabled: boolean, adminEnabled: boolean): string[] {
   if (role === "limpieza") return ["¿Qué tengo que limpiar hoy?", "¿Quién entra hoy?", "Marcá limpia una unidad"];
   if (role === "mantenimiento") return ["¿Qué tickets tengo abiertos?", "Creá un ticket", "¿Quién entra hoy?"];
-  const meta = routeMeta(pathname, { role, rentalsEnabled });
+  const meta = routeMeta(pathname, { role, rentalsEnabled, adminEnabled });
+  if (adminEnabled && pathname.startsWith("/dashboard/administracion")) {
+    return ["¿En qué gastamos este mes?", "¿Qué comprobantes faltan revisar?", "¿Cómo viene la conciliación?", "Cargá un gasto"];
+  }
   if (meta.tab === "reservas") {
     return ["¿Qué hay libre este finde?", "¿Quién entra esta semana?", "Solicitudes sin responder", "Cargá una reserva"];
   }
@@ -62,10 +73,12 @@ export function TexSheet({
   firstName,
   role,
   rentalsEnabled,
+  adminEnabled = false,
 }: {
   firstName: string;
   role: UserRole;
   rentalsEnabled: boolean;
+  adminEnabled?: boolean;
 }) {
   const tex = useTexState();
   const chat = useTexChat();
@@ -176,6 +189,36 @@ export function TexSheet({
     if (!isPhone()) inputRef.current?.focus();
   };
 
+  // Mandarle a Tex la foto o el PDF de un comprobante: se sube a la bandeja de
+  // Administración (lo lee solo) y Tex recibe el id para contarlo y dejarlo listo.
+  const [attaching, setAttaching] = React.useState(false);
+  const attach = async (file: File) => {
+    if (attaching || chat.streaming) return;
+    setAttaching(true);
+    try {
+      const [{ uploadDocumentFile }, { prepareAdminDocUpload, finishAdminDocUpload }] = await Promise.all([
+        import("@/components/admin/documents/upload"),
+        import("@/lib/actions/admin-documents"),
+      ]);
+      const r = await uploadDocumentFile(file, { prepare: prepareAdminDocUpload, finish: (x) => finishAdminDocUpload({ ...x, source: "tex" }) });
+      if (!r.ok) {
+        toast.error(r.error);
+        return;
+      }
+      const name = (file.name || "foto").slice(0, 60);
+      void send(
+        r.duplicate
+          ? `Te mandé «${name}», pero ese comprobante ya estaba cargado. Contame qué es y cómo quedó. [comprobante:${r.document.id}]`
+          : `Te mandé un comprobante: «${name}». Leelo, contame qué es y, si está claro, dejámelo listo para confirmar. [comprobante:${r.document.id}]`,
+        pathname,
+      );
+    } catch {
+      toast.error("No se pudo subir el comprobante. Probá de nuevo.");
+    } finally {
+      setAttaching(false);
+    }
+  };
+
   if (!mounted || phase === "closed") return null;
 
   const origin = tex.origin;
@@ -242,7 +285,7 @@ export function TexSheet({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : empty ? (
-          <Welcome firstName={firstName} suggestions={suggestionsFor(pathname, role, rentalsEnabled)} onPick={submit} />
+          <Welcome firstName={firstName} suggestions={suggestionsFor(pathname, role, rentalsEnabled, adminEnabled)} onPick={submit} />
         ) : (
           <div className="mx-auto max-w-2xl space-y-5">
             {chat.messages.map((m, i) => (
@@ -273,6 +316,8 @@ export function TexSheet({
         onSubmit={() => submit()}
         streaming={chat.streaming}
         onStop={chat.stop}
+        onAttach={adminEnabled ? attach : undefined}
+        attaching={attaching}
       />
     </div>,
     document.body,
@@ -339,7 +384,7 @@ function Message({
     return (
       <div className="tex-msg-in tex-msg-in-right flex justify-end">
         <p className="max-w-[84%] rounded-[20px] rounded-br-[6px] bg-[oklch(0.48_0.08_152)] px-3.5 py-2 text-[15.5px] leading-snug whitespace-pre-wrap text-white shadow-sm dark:bg-[oklch(0.52_0.08_152)]">
-          {message.text}
+          {message.text.replace(DOC_MARK, "")}
         </p>
       </div>
     );
@@ -529,6 +574,8 @@ function Composer({
   onSubmit,
   streaming,
   onStop,
+  onAttach,
+  attaching = false,
 }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -536,8 +583,12 @@ function Composer({
   onSubmit: () => void;
   streaming: boolean;
   onStop: () => void;
+  /** Sólo con Administración encendida: mandarle a Tex un comprobante. */
+  onAttach?: (file: File) => void;
+  attaching?: boolean;
 }) {
   const dictation = useDictation(onChange);
+  const fileRef = React.useRef<HTMLInputElement>(null);
   // El campo crece con el texto (hasta 6 renglones).
   React.useLayoutEffect(() => {
     const el = inputRef.current;
@@ -554,7 +605,32 @@ function Composer({
       }}
       className="relative z-10 border-t border-black/[0.05] bg-background/80 px-3 pt-2.5 pb-[max(env(safe-area-inset-bottom),0.75rem)] backdrop-blur-xl md:pb-3 dark:border-white/[0.06]"
     >
-      <div className="mx-auto flex max-w-2xl items-end gap-1.5 rounded-[26px] border border-black/[0.08] bg-card p-1.5 pl-4 shadow-[0_6px_20px_-12px_rgba(22,46,36,0.35)] dark:border-white/10">
+      <div className={cn("mx-auto flex max-w-2xl items-end gap-1.5 rounded-[26px] border border-black/[0.08] bg-card p-1.5 shadow-[0_6px_20px_-12px_rgba(22,46,36,0.35)] dark:border-white/10", onAttach ? "pl-1.5" : "pl-4")}>
+        {onAttach ? (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/pdf,image/*"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) onAttach(f);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={attaching || streaming}
+              aria-label="Mandarle un comprobante a Tex"
+              title="Mandarle un comprobante (foto o PDF)"
+              className="grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.05] disabled:opacity-40 dark:hover:bg-white/10"
+            >
+              {attaching ? <Loader2 className="size-5 animate-spin" /> : <Paperclip className="size-5" />}
+            </button>
+          </>
+        ) : null}
         <textarea
           ref={inputRef}
           rows={1}
@@ -566,7 +642,7 @@ function Composer({
               onSubmit();
             }
           }}
-          placeholder={dictation.listening ? "Te escucho…" : "Preguntale o pedile algo a Tex…"}
+          placeholder={attaching ? "Subiendo el comprobante…" : dictation.listening ? "Te escucho…" : "Preguntale o pedile algo a Tex…"}
           aria-label="Mensaje para Tex"
           enterKeyHint="send"
           className="max-h-[148px] min-h-[38px] flex-1 resize-none bg-transparent py-2 text-[16px] leading-[22px] outline-none placeholder:text-muted-foreground"

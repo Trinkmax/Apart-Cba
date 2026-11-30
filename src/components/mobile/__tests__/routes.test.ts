@@ -47,6 +47,27 @@ describe("pestañas por rol", () => {
     expect(rows(true)).toContain("tradicionales");
     expect(rows(false)).not.toContain("tradicionales");
   });
+
+  it("Administración sólo aparece con su módulo encendido, y sólo para quien administra", () => {
+    const rows = (role: UserRole, adminEnabled: boolean) =>
+      moreGroups({ role, rentalsEnabled: false, adminEnabled })
+        .flatMap((g) => g.rows)
+        .map((r) => r.id);
+    expect(rows("admin", true)).toContain("administracion");
+    expect(rows("recepcion", true)).toContain("administracion");
+    expect(rows("admin", false)).not.toContain("administracion");
+    for (const role of ["limpieza", "mantenimiento", "owner_view"] as const) {
+      expect(rows(role, true)).not.toContain("administracion");
+    }
+  });
+
+  it("las pantallas de Administración caen en su mosaico de «Más»", () => {
+    const c: ShellContext = { role: "admin", rentalsEnabled: false, adminEnabled: true };
+    expect(routeMeta("/dashboard/administracion", c)).toMatchObject({ tab: "mas", kind: "root", title: "Administración" });
+    expect(routeMeta("/dashboard/administracion/comprobantes", c)).toMatchObject({ tab: "mas", kind: "sub", title: "Comprobantes" });
+    expect(routeMeta("/dashboard/administracion/conciliacion/abc", c)).toMatchObject({ kind: "sub", title: "Conciliar cuenta" });
+    expect(routeMeta("/dashboard/administracion/conciliacion/abc", c).parent).toEqual({ href: "/dashboard/administracion", label: "Administración" });
+  });
 });
 
 describe("ninguna puerta lleva a una pantalla que rebota al rol", () => {

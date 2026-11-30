@@ -21,7 +21,7 @@ import type { UserRole } from "@/lib/types/database";
 import type { ProposalSummary, TexCard } from "./types";
 
 export type ToolContext = {
-  org: { id: string; name: string; timezone: string; currency: string; rentalsEnabled: boolean };
+  org: { id: string; name: string; timezone: string; currency: string; rentalsEnabled: boolean; adminEnabled: boolean };
   user: { id: string; name: string; firstName: string };
   role: UserRole;
   /** Hoy y mañana en la zona horaria de la organización (`YYYY-MM-DD`). */
@@ -80,6 +80,10 @@ type BaseTool<I> = {
   adminLevel?: boolean;
   /** Si está, sólo estos roles la ven (además de `can`). */
   roles?: readonly UserRole[];
+  /** Sólo existe para las organizaciones con ese módulo encendido. */
+  module?: "admin";
+  /** Deja de ofrecerse cuando ese módulo está encendido (lo reemplaza una herramienta del módulo). */
+  hiddenWithModule?: "admin";
 };
 
 export type ReadTool<I = unknown> = BaseTool<I> & {

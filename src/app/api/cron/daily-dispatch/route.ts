@@ -458,6 +458,15 @@ export async function GET(req: Request) {
     results.alerts_sweep = { error: (err as Error).message };
   }
 
+  // 11. Administración: bajar de ARCA lo facturado por web service (una tanda
+  //     por conexión; lo que no entra hoy sigue mañana desde donde quedó).
+  try {
+    const { runArcaBackgroundSync } = await import("@/lib/admin/server/arca");
+    results.arca = await runArcaBackgroundSync();
+  } catch (err) {
+    results.arca = { error: (err as Error).message };
+  }
+
   const duration_ms = Date.now() - startedAt;
   console.log(`[cron/daily-dispatch] completed in ${duration_ms}ms`, results);
   return NextResponse.json({ ok: true, duration_ms, ...results });
