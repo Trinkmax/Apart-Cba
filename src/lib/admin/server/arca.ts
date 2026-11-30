@@ -170,6 +170,22 @@ async function arcaAuth(ctx: AdminCtx, cred: AdminArcaCredential, service: ArcaS
   return { token: ticket.token, sign: ticket.sign, cuit: cred.cuit };
 }
 
+/**
+ * Corre una consulta con el permiso guardado y, si ARCA dice que ese permiso
+ * ya no vale (error 600), lo descarta, pide uno nuevo y reintenta una vez.
+ * Sin esto, un permiso roto dejaría la conexión trabada hasta que venza (12 h).
+ */
+async function withAuth<T>(ctx: AdminCtx, cred: AdminArcaCredential, service: ArcaService, fn: (auth: ArcaAuth) => Promise<T>): Promise<T> {
+  const auth = await arcaAuth(ctx, cred, service);
+  try {
+    return await fn(auth);
+  } catch (e) {
+    if (!(e instanceof ArcaError) || e.code !== "600") throw e;
+    await ctx.admin.from("admin_arca_tickets").delete().eq("credential_id", cred.id).eq("service", service);
+    return fn(await arcaAuth(ctx, cred, service));
+  }
+}
+
 // ── Paso 3: probar la conexión ───────────────────────────────────────────────
 
 export type ArcaTestResult = ActionResult<{ credential: AdminArcaCredential; pointsOfSale: AdminArcaPointOfSale[]; services: Partial<Record<ArcaService, ArcaServiceState>> }>;
@@ -183,10 +199,8 @@ export async function testArcaCredential(ctx: AdminCtx, credentialId: string): P
   const services: Partial<Record<ArcaService, ArcaServiceState>> = {};
   let firstError: string | null = null;
 
-  let wsfeAuth: ArcaAuth | null = null;
   try {
-    wsfeAuth = await arcaAuth(ctx, cred, "wsfe");
-    const points = await fePointsOfSale(cred.environment, wsfeAuth);
+    const points = await withAuth(ctx, cred, "wsfe", (auth) => fePointsOfSale(cred.environment, auth));
     await savePointsOfSale(ctx, cred, points);
     services.wsfe = { ok: true, checked_at: now, message: points.length ? `${points.length} punto${points.length === 1 ? "" : "s"} de venta de web services` : "Sin puntos de venta de web services" };
   } catch (e) {
@@ -289,8 +303,11 @@ export async function syncArcaInvoices(ctx: AdminCtx, credentialId: string, budg
   const cutoff = `${Number(ctx.today.slice(0, 4)) - 1}-01-01`;
   let auth: ArcaAuth;
   try {
-    auth = await arcaAuth(ctx, cred, "wsfe");
-    await savePointsOfSale(ctx, cred, await fePointsOfSale(cred.environment, auth));
+    // El permiso que sirvió para listar los puntos de venta es el que se usa en toda la tanda.
+    auth = await withAuth(ctx, cred, "wsfe", async (a) => {
+      await savePointsOfSale(ctx, cred, await fePointsOfSale(cred.environment, a));
+      return a;
+    });
   } catch (e) {
     const message = e instanceof ArcaError ? e.message : "No se pudo consultar ARCA.";
     if (!(e instanceof ArcaError)) logAdminError("syncArcaInvoices.auth", e);
@@ -427,22 +444,23 @@ export async function verifyDocumentWithArca(ctx: AdminCtx, docId: string): Prom
     return (data as unknown as AdminDocument) ?? doc;
   };
   try {
-    const auth = await arcaAuth(ctx, cred, "wscdc");
     // El receptor es obligatorio en las «A» (con CUIT) y opcional en el resto; va entero o no va.
     const needsReceiver = [1, 2, 3, 4, 51, 52, 53, 54, 201, 202, 203].includes(doc.cbte_tipo!);
     const receiverDoc = cleanCuit(doc.receiver_doc) ?? (needsReceiver ? cred.cuit : null);
-    const r = await constatarComprobante(cred.environment, auth, {
-      mode: doc.auth_mode ?? "CAE",
-      issuerCuit: doc.issuer_cuit!,
-      pointOfSale: doc.point_of_sale!,
-      cbteTipo: doc.cbte_tipo!,
-      number: doc.number!,
-      date: doc.issue_date!,
-      total: num(doc.total_amount),
-      authCode: doc.cae!,
-      receiverDocType: receiverDoc ? 80 : null,
-      receiverDoc,
-    });
+    const r = await withAuth(ctx, cred, "wscdc", (auth) =>
+      constatarComprobante(cred.environment, auth, {
+        mode: doc.auth_mode ?? "CAE",
+        issuerCuit: doc.issuer_cuit!,
+        pointOfSale: doc.point_of_sale!,
+        cbteTipo: doc.cbte_tipo!,
+        number: doc.number!,
+        date: doc.issue_date!,
+        total: num(doc.total_amount),
+        authCode: doc.cae!,
+        receiverDocType: receiverDoc ? 80 : null,
+        receiverDoc,
+      }),
+    );
     if (r.approved) {
       const status = r.observations.length ? "observado" : "valido";
       const message = r.observations.length ? r.observations.join(" · ") : "ARCA confirmó el comprobante.";

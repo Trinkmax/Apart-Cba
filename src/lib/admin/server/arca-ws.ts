@@ -102,6 +102,7 @@ const WSAA_FAULTS: Record<string, string> = {
   "cms.cert.untrusted": "ARCA no reconoce el certificado. Fijate que sea el que emitió ARCA para este alias y que sea del ambiente correcto (producción).",
   "cms.cert.expired": "El certificado venció. Hay que generar uno nuevo.",
   "cms.cert.invalid": "El certificado no es válido para ARCA.",
+  "cms.cert.blacklist": "ARCA tiene bloqueado ese certificado. Hay que generar uno nuevo.",
   "cms.cert.notFound": "Falta el certificado en el pedido.",
   "cms.sign.invalid": "La firma no coincide con el certificado: ese certificado no corresponde a la clave que se generó acá.",
   "cms.bad": "ARCA no pudo leer el pedido firmado.",
