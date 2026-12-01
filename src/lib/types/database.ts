@@ -703,6 +703,8 @@ export interface CashAccount {
   type: AccountType;
   currency: string;
   opening_balance: number;
+  /** Desde cuándo vale `opening_balance` (migración 085). Lo anterior no suma. NULL = suma todo. */
+  opening_balance_at?: string | null;
   account_number: string | null;
   bank_name: string | null;
   notes: string | null;

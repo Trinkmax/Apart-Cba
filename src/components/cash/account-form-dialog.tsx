@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
+import { money } from "@/lib/tex/format";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import {
@@ -119,21 +121,30 @@ export function AccountFormDialog({
               </Select>
             </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>Saldo inicial</Label>
-            <Input
-              type="number"
-              step="0.01"
-              inputMode="decimal"
-              value={form.opening_balance}
-              onChange={(e) => set("opening_balance", Number(e.target.value))}
-              placeholder="0,00"
-            />
-            <p className="text-[11px] text-muted-foreground leading-snug">
-              Saldo de apertura de la cuenta. El saldo actual se calcula sumando los movimientos.
-              {isEdit && " Al modificarlo, el saldo actual se ajusta sin alterar los movimientos históricos."}
-            </p>
-          </div>
+          {isEdit && account?.opening_balance_at ? (
+            <div className="rounded-lg border bg-muted/40 px-3 py-2.5 text-[12px] leading-snug text-muted-foreground">
+              Arrancó el {new Date(account.opening_balance_at).toLocaleDateString("es-AR", { day: "numeric", month: "long" })} con{" "}
+              <span className="font-medium text-foreground tabular-nums">{money(Number(account.opening_balance), account.currency)}</span>. Para corregirlo,
+              andá a <Link href="/dashboard/caja/arqueo" className="font-medium text-foreground underline underline-offset-2">Arqueo</Link>: queda anotado quién lo cambió.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label>{isEdit ? "Saldo inicial" : "¿Cuánto hay hoy en esta cuenta?"}</Label>
+              <Input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                value={form.opening_balance}
+                onChange={(e) => set("opening_balance", Number(e.target.value))}
+                placeholder="0,00"
+              />
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {isEdit
+                  ? "Esta cuenta todavía no tiene punto de partida: ponéselo desde Arqueo para que su saldo sea el real."
+                  : "Es el saldo con el que arranca. Desde ahora se suma todo lo que entra y sale."}
+              </p>
+            </div>
+          )}
           {form.type === "banco" && (
             <>
               <div className="space-y-1.5">

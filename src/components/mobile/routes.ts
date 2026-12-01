@@ -22,6 +22,8 @@ export type IconKey =
   | "hoy"
   | "reservas"
   | "caja"
+  | "arqueo"
+  | "deudas"
   | "mas"
   | "inicio"
   | "resumen"
@@ -192,6 +194,22 @@ const S = {
     resource: "cash",
     keywords: "cuentas movimientos gastos cobros saldo",
   },
+  arqueo: {
+    id: "arqueo",
+    href: "/dashboard/caja/arqueo",
+    label: "Arqueo",
+    icon: "arqueo",
+    resource: "cash",
+    keywords: "saldo inicial punto de partida contar efectivo billetes control diferencia",
+  },
+  deudas: {
+    id: "deudas",
+    href: "/dashboard/caja/deudas",
+    label: "Deudas",
+    icon: "deudas",
+    resource: "cash",
+    keywords: "me deben debo cobrar pagar pendientes propietario a favor",
+  },
   resultados: {
     id: "resultados",
     href: "/dashboard/resultados",
@@ -328,7 +346,7 @@ const STAFF_TABS: readonly MobileTab[] = [
     label: "Caja",
     icon: "caja",
     resource: "cash",
-    subtabs: [S.caja, S.resultados, S.liquidaciones, S.propietarios],
+    subtabs: [S.caja, S.arqueo, S.deudas, S.resultados, S.liquidaciones, S.propietarios],
   },
 ];
 

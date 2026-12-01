@@ -137,6 +137,8 @@ describe("routeMeta", () => {
   it("Caja, Resultados y Liquidaciones son la misma sección", () => {
     for (const [path, sub] of [
       ["/dashboard/caja", "caja"],
+      ["/dashboard/caja/arqueo", "arqueo"],
+      ["/dashboard/caja/deudas", "deudas"],
       ["/dashboard/resultados", "resultados"],
       ["/dashboard/liquidaciones", "liquidaciones"],
       ["/dashboard/propietarios", "propietarios"],

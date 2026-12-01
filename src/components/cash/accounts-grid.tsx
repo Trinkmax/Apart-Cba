@@ -25,16 +25,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { AccountFormDialog } from "@/components/cash/account-form-dialog";
 import { deleteAccount } from "@/lib/actions/cash";
-import { formatMoney } from "@/lib/format";
+import { money } from "@/lib/tex/format";
 import type { CashAccount } from "@/lib/types/database";
+import { ACCOUNT_TYPE_LABEL, TONE_DOT, type ControlTone } from "@/components/cash/control/labels";
+import { cn } from "@/lib/utils";
 
 interface Props {
   accounts: CashAccount[];
   balances: number[];
   canManage: boolean;
+  /** Estado del control de cada cuenta (saldo inicial, último arqueo). */
+  status?: Record<string, { label: string; tone: ControlTone }>;
 }
 
-export function AccountsGrid({ accounts, balances, canManage }: Props) {
+export function AccountsGrid({ accounts, balances, canManage, status }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState<CashAccount | null>(null);
   const [deleting, setDeleting] = useState<CashAccount | null>(null);
@@ -75,20 +79,26 @@ export function AccountsGrid({ accounts, balances, canManage }: Props) {
                   </div>
                   <div className="min-w-0">
                     <div className="font-medium truncate">{acc.name}</div>
-                    <div className="text-xs text-muted-foreground capitalize">
-                      {acc.type} · {acc.currency}
+                    <div className="text-xs text-muted-foreground">
+                      {ACCOUNT_TYPE_LABEL[acc.type] ?? acc.type} · {acc.currency}
                     </div>
                   </div>
                 </div>
                 <div className="mt-3 flex items-end justify-between gap-2">
-                  <div className="text-2xl font-semibold tabular-nums">
-                    {formatMoney(balances[i], acc.currency)}
+                  <div className={cn("text-2xl font-semibold tabular-nums", balances[i] < -0.004 && "text-rose-600 dark:text-rose-400")}>
+                    {money(balances[i], acc.currency)}
                   </div>
                   <ArrowRight
                     size={16}
                     className="text-muted-foreground/40 group-hover:text-primary group-hover:translate-x-0.5 transition-all"
                   />
                 </div>
+                {status?.[acc.id] ? (
+                  <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <span className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[status[acc.id].tone])} aria-hidden />
+                    <span className="truncate">{status[acc.id].label}</span>
+                  </p>
+                ) : null}
               </Card>
             </Link>
 

@@ -25,7 +25,8 @@ export type EnrichedMovement = CashMovement & {
   owner: { id: string; full_name: string } | null;
 };
 
-export type EnrichedMovementRow = EnrichedMovement & { running_balance: number };
+/** `running_balance` es null en lo anterior al punto de partida de la cuenta (085): es historia, no suma. */
+export type EnrichedMovementRow = EnrichedMovement & { running_balance: number | null };
 
 /** Quién está del otro lado del movimiento (v_cash_movements_search, 071). */
 export type MovementPartyKind = "huesped" | "propietario" | "inquilino";
@@ -306,7 +307,7 @@ type CashListViewRow = {
   account_name: string;
   account_color: string | null;
   account_type: string;
-  running_balance: number | string;
+  running_balance: number | string | null;
   unit_code: string | null;
   unit_name: string | null;
   owner_name: string | null;
@@ -342,7 +343,7 @@ function toCashListRow(r: CashListViewRow): CashMovementListRow {
     },
     unit: r.unit_id && r.unit_code ? { id: r.unit_id, code: r.unit_code, name: r.unit_name ?? "" } : null,
     owner: r.owner_id && r.owner_name ? { id: r.owner_id, full_name: r.owner_name } : null,
-    running_balance: Number(r.running_balance),
+    running_balance: r.running_balance === null ? null : Number(r.running_balance),
     party_name: r.party_name?.trim() || null,
     party_kind: r.party_kind,
     place_label: r.place_label,
@@ -512,9 +513,11 @@ export async function createAccount(input: AccountInput) {
       .eq("organization_id", organization.id)
       .eq("is_expense_default", true);
   }
+  // Una cuenta nueva arranca HOY con el saldo que se escribió (migración 085):
+  // si después se cargan movimientos viejos, son historia y no lo cambian.
   const { data, error } = await admin
     .from("cash_accounts")
-    .insert({ ...validated, organization_id: organization.id })
+    .insert({ ...validated, organization_id: organization.id, opening_balance_at: new Date().toISOString() })
     .select()
     .single();
   if (error) throw new Error(error.message);
@@ -541,9 +544,14 @@ export async function updateAccount(id: string, input: AccountInput) {
       .eq("is_expense_default", true)
       .neq("id", id);
   }
+  // Con punto de partida (085), el saldo inicial se corrige desde Arqueo, donde
+  // queda en el historial: editarlo acá lo cambiaría sin rastro.
+  const { data: current } = await admin.from("cash_accounts").select("opening_balance_at").eq("id", id).eq("organization_id", organization.id).maybeSingle();
+  const { opening_balance, ...rest } = validated;
+  const patch = current?.opening_balance_at ? rest : { ...rest, opening_balance };
   const { data, error } = await admin
     .from("cash_accounts")
-    .update(validated)
+    .update(patch)
     .eq("id", id)
     .eq("organization_id", organization.id)
     .select()
@@ -881,7 +889,8 @@ export async function getAccountStats(
 
   // Construimos serie diaria: agrupamos el último running_balance de cada día
   const dailyMap = new Map<string, number>();
-  for (const r of (daily.data as Array<{ occurred_at: string; running_balance: number }> | null) ?? []) {
+  for (const r of (daily.data as Array<{ occurred_at: string; running_balance: number | null }> | null) ?? []) {
+    if (r.running_balance === null) continue;
     const day = r.occurred_at.slice(0, 10);
     dailyMap.set(day, Number(r.running_balance));
   }
@@ -1563,7 +1572,7 @@ export type ExportMovementRow = {
   description: string | null;
   billable_to: "apartcba" | "owner" | "guest";
   created_by_name: string | null;
-  running_balance: number;
+  running_balance: number | null;
 };
 
 export async function exportMovements(input: ExportMovementsFilters): Promise<ExportMovementRow[]> {
@@ -1612,7 +1621,7 @@ export async function exportMovements(input: ExportMovementsFilters): Promise<Ex
     description: string | null;
     billable_to: "apartcba" | "owner" | "guest";
     created_by: string | null;
-    running_balance: number;
+    running_balance: number | null;
   }>;
 
   if (rows.length === 0) return [];
@@ -1662,7 +1671,7 @@ export async function exportMovements(input: ExportMovementsFilters): Promise<Ex
       description: r.description,
       billable_to: r.billable_to,
       created_by_name: r.created_by ? userMap.get(r.created_by) ?? null : null,
-      running_balance: Number(r.running_balance),
+      running_balance: r.running_balance === null ? null : Number(r.running_balance),
     };
   });
 }

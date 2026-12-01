@@ -12,8 +12,11 @@ import { MovementFormDialog } from "@/components/cash/movement-form-dialog";
 import { TransferFormDialog } from "@/components/cash/transfer-form-dialog";
 import { CajaMovementsPanel } from "@/components/cash/caja-movements-panel";
 import { ExportMovementsDialog } from "@/components/cash/export-movements-dialog";
-import { formatMoney } from "@/lib/format";
+import { money } from "@/lib/tex/format";
 import { LiveRefresh } from "@/components/realtime/live-refresh";
+import { getCashControl, getDebtsOverview } from "@/lib/actions/cash-control";
+import { ControlStrip } from "@/components/cash/control/control-strip";
+import { controlStatus } from "@/components/cash/control/labels";
 
 export default async function CajaPage({
   searchParams,
@@ -23,12 +26,15 @@ export default async function CajaPage({
   const { role } = await getCurrentOrg();
   if (!can(role, "cash", "view")) redirect("/dashboard");
   const { q } = await searchParams;
-  const [accounts, movements, units, balancesMap] = await Promise.all([
+  const [accounts, movements, units, balancesMap, control, debts] = await Promise.all([
     listAccounts(),
     listMovements({ limit: 100 }),
     listUnitRefs(),
     getAccountBalances(),
+    getCashControl(),
+    getDebtsOverview(),
   ]);
+  const statusByAccount = Object.fromEntries(control.accounts.map((a) => [a.id, controlStatus(a, control.nowMs)]));
   const balances = accounts.map((a) => balancesMap[a.id] ?? 0);
   const unitsForMovement = units.map((u) => ({ id: u.id, code: u.code, name: u.name }));
   const canManageAccounts = can(role, "cash", "update") && can(role, "cash", "delete");
@@ -82,13 +88,15 @@ export default async function CajaPage({
         </div>
       </div>
 
+      <ControlStrip control={control} debts={debts} />
+
       {/* Totals por moneda */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
         {Object.entries(totalsByCurrency).map(([currency, total]) => (
           <Card key={currency} className="p-3 sm:p-4">
             <div className="text-[10px] sm:text-xs text-muted-foreground uppercase tracking-wider">Total {currency}</div>
             <div className="text-lg sm:text-2xl font-semibold mt-1 tabular-nums truncate">
-              {formatMoney(total, currency)}
+              {money(total, currency)}
             </div>
           </Card>
         ))}
@@ -107,7 +115,7 @@ export default async function CajaPage({
             No hay cuentas. Creá la primera para empezar a registrar movimientos.
           </Card>
         ) : (
-          <AccountsGrid accounts={accounts} balances={balances} canManage={canManageAccounts} />
+          <AccountsGrid accounts={accounts} balances={balances} canManage={canManageAccounts} status={statusByAccount} />
         )}
       </div>
 
