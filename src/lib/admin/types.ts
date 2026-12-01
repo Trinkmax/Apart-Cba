@@ -239,6 +239,10 @@ export interface MpSyncSummary {
   updated: number;
   matched: number;
   report?: "pedido" | "leido" | "esperando" | "sin_permiso" | null;
+  /** Lo que contestó Mercado Pago cuando no entregó el reporte (sin él sólo entran los cobros). */
+  report_error?: string | null;
+  /** Hasta cuándo no se le vuelve a pedir después de un rechazo. */
+  report_retry_at?: string | null;
   note?: string | null;
 }
 

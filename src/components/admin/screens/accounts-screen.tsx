@@ -20,11 +20,11 @@ export async function AccountsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mp?: st
     loadAccounts(ctx),
     loadBalances(ctx),
     loadEntities(ctx),
-    ctx.admin.from("admin_mp_connections").select("id, account_id, nickname, status, last_sync_at, last_sync_error").eq("organization_id", ctx.orgId).neq("status", "desconectada"),
+    ctx.admin.from("admin_mp_connections").select("id, account_id, nickname, status, last_sync_at, last_sync_error, last_sync_summary").eq("organization_id", ctx.orgId).neq("status", "desconectada"),
     ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).eq("match_status", "pendiente").limit(5000),
     ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).eq("match_status", "conciliado").limit(5000),
   ]);
-  const connByAccount = new Map(((conns.data ?? []) as Array<Pick<AdminMpConnection, "id" | "account_id" | "nickname" | "status" | "last_sync_at" | "last_sync_error">>).filter((c) => c.account_id).map((c) => [c.account_id!, c]));
+  const connByAccount = new Map(((conns.data ?? []) as Array<Pick<AdminMpConnection, "id" | "account_id" | "nickname" | "status" | "last_sync_at" | "last_sync_error" | "last_sync_summary">>).filter((c) => c.account_id).map((c) => [c.account_id!, c]));
   const pendingBy = new Map<string, number>();
   for (const r of (pending.data ?? []) as Array<{ account_id: string }>) pendingBy.set(r.account_id, (pendingBy.get(r.account_id) ?? 0) + 1);
   const withStatement = new Set(((anyLines.data ?? []) as Array<{ account_id: string }>).map((r) => r.account_id));
@@ -40,7 +40,16 @@ export async function AccountsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mp?: st
       entity_id: a.entity_id ?? null,
       pending: pendingBy.get(a.id) ?? 0,
       hasStatement: withStatement.has(a.id) || pendingBy.has(a.id),
-      connection: c ? { id: c.id, nickname: c.nickname, status: c.status, last_sync_at: c.last_sync_at, last_sync_error: c.last_sync_error } : null,
+      connection: c
+        ? {
+            id: c.id,
+            nickname: c.nickname,
+            status: c.status,
+            last_sync_at: c.last_sync_at,
+            last_sync_error: c.last_sync_error,
+            onlyIncome: c.last_sync_summary?.report === "sin_permiso" ? (c.last_sync_summary.report_error ?? "Mercado Pago no entregó el reporte.") : null,
+          }
+        : null,
     };
   });
 

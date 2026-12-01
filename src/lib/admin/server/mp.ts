@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { absoluteUrl } from "@/lib/app-url";
 import type { CashAccount } from "@/lib/types/database";
 import { addMonths } from "../periods";
-import { mpPaymentToLine, parseMpReleaseReport, type MpPayment, type NewLine } from "../statements";
+import { MP_REPORT_COLUMNS, mpPaymentToLine, parseMpReleaseReport, planMpReport, type MpPayment, type NewLine } from "../statements";
 import { parseDelimited } from "../tabular";
 import type { AdminMpConnection, MpSyncSummary } from "../types";
 import { adminSystemContext, dbFailure, isUuid, logAdminError, type ActionResult, type AdminCtx } from "./access";
@@ -337,11 +337,54 @@ async function fetchPayments(token: string, mpUserId: number, fromIso: string, t
 
 type ReportItem = { id?: number; begin_date?: string; end_date?: string; file_name?: string | null; status?: string | null; generation_date?: string | null };
 
-/** Pide el reporte de dinero en cuenta y, si ya hay uno listo del período pedido, lo lee. */
-async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashAccount, token: string, fromIso: string, toIso: string): Promise<{ state: MpSyncSummary["report"]; inserted: number; updated: number; patch: Record<string, unknown> }> {
-  const patch: Record<string, unknown> = {};
-  let inserted = 0;
-  let updated = 0;
+/**
+ * La configuración del reporte que se crea en una cuenta que nunca lo pidió.
+ * Pedir uno sin configuración es lo que rechazaba Mercado Pago en las cuentas
+ * personales: sin el reporte sólo entraban los cobros, ni un retiro ni un pago.
+ * La frecuencia es obligatoria pero no programa nada (eso es otro endpoint).
+ */
+const REPORT_CONFIG = {
+  file_name_prefix: "rentos-liberaciones",
+  columns: MP_REPORT_COLUMNS.map((key) => ({ key })),
+  frequency: { type: "monthly", value: 1, hour: 0 },
+  display_timezone: "GMT-03",
+};
+/** Después de un rechazo no se insiste en cada vuelta: Mercado Pago contestaría lo mismo. */
+const REPORT_RETRY_MS = 6 * 3_600_000;
+
+/** true si la cuenta no tenía configuración y se creó recién (vale la pena volver a pedir el reporte). */
+async function ensureReportConfig(token: string): Promise<boolean> {
+  try {
+    await mpFetch("/v1/account/release_report/config", { token });
+    return false;
+  } catch (e) {
+    if (!(e instanceof MpError) || e.status !== 404) throw e;
+  }
+  await mpFetch("/v1/account/release_report/config", { method: "POST", token, body: REPORT_CONFIG });
+  return true;
+}
+
+async function requestReport(token: string, begin: string, end: string): Promise<void> {
+  const body = { begin_date: begin, end_date: end };
+  try {
+    await mpFetch("/v1/account/release_report", { method: "POST", token, body });
+  } catch (e) {
+    if (!(e instanceof MpError) || (e.status !== 400 && e.status !== 404)) throw e;
+    if (!(await ensureReportConfig(token))) throw e;
+    await mpFetch("/v1/account/release_report", { method: "POST", token, body });
+  }
+}
+
+type ReportOutcome = { state: MpSyncSummary["report"]; error: string | null; retryAt: string | null; inserted: number; updated: number; patch: Record<string, unknown> };
+
+/** Pide el reporte de liberaciones y, si ya hay uno listo del período pedido, lo lee. */
+async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashAccount, token: string): Promise<ReportOutcome> {
+  const out: ReportOutcome = { state: null, error: null, retryAt: null, inserted: 0, updated: 0, patch: {} };
+  const prev = conn.last_sync_summary;
+  if (prev?.report_retry_at && Date.parse(prev.report_retry_at) > Date.now()) {
+    // Rechazado hace poco: se sigue mostrando el motivo hasta volver a probar.
+    return { ...out, state: "sin_permiso", error: prev.report_error ?? null, retryAt: prev.report_retry_at };
+  }
   try {
     if (conn.report_requested_at && conn.report_begin && conn.report_end) {
       const list = ((await mpFetch("/v1/account/release_report/list", { token })) as ReportItem[] | null) ?? [];
@@ -350,30 +393,37 @@ async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashA
         .filter((r) => Math.abs(Date.parse(r.begin_date!) - Date.parse(conn.report_begin!)) < 2000 && Math.abs(Date.parse(r.end_date!) - Date.parse(conn.report_end!)) < 2000)
         .sort((a, b) => Date.parse(b.generation_date ?? "") - Date.parse(a.generation_date ?? ""))[0];
       if (!wanted) {
-        // Un reporte que no aparece en un día no va a aparecer: se pide otro.
-        if (Date.now() - Date.parse(conn.report_requested_at) > 24 * 3_600_000) Object.assign(patch, { report_requested_at: null, report_begin: null, report_end: null });
-        return { state: "esperando", inserted, updated, patch };
+        // Un reporte que no aparece en un día no va a aparecer: se pide otro, desde que se conectó (el `external_id` evita duplicados).
+        if (Date.now() - Date.parse(conn.report_requested_at) > 24 * 3_600_000) out.patch = { report_requested_at: null, report_begin: null, report_end: null };
+        return { ...out, state: "esperando" };
       }
       const csv = (await mpFetch(`/v1/account/release_report/${encodeURIComponent(wanted.file_name!)}`, { token, raw: true, timeoutMs: 25_000 })) as string;
       const parsed = parseMpReleaseReport(parseDelimited(csv));
-      if (parsed.ok) {
-        const r = await upsertLines(ctx, account, parsed.lines, conn.id);
-        inserted = r.inserted;
-        updated = r.updated;
-        if (parsed.closingBalance !== null) Object.assign(patch, { reported_balance: parsed.closingBalance, reported_balance_at: conn.report_end });
+      if (!parsed.ok) {
+        out.patch = { report_requested_at: null };
+        return { ...out, state: "sin_permiso", error: `No pude leer el reporte: ${parsed.error}`, retryAt: new Date(Date.now() + REPORT_RETRY_MS).toISOString() };
       }
-      Object.assign(patch, { report_requested_at: null });
-      return { state: "leido", inserted, updated, patch };
+      const r = await upsertLines(ctx, account, parsed.lines, conn.id);
+      // Sin `report_begin` = leído hasta `report_end` (ver planMpReport).
+      out.patch = { report_requested_at: null, report_begin: null };
+      if (parsed.closingBalance !== null) Object.assign(out.patch, { reported_balance: parsed.closingBalance, reported_balance_at: conn.report_end });
+      return { ...out, state: "leido", inserted: r.inserted, updated: r.updated };
     }
-    const last = conn.report_end ? Date.parse(conn.report_end) : 0;
-    if (Date.now() - last < REPORT_EVERY_MS) return { state: null, inserted, updated, patch };
-    await mpFetch("/v1/account/release_report", { method: "POST", token, body: { begin_date: fromIso, end_date: toIso } });
-    Object.assign(patch, { report_requested_at: new Date().toISOString(), report_begin: fromIso, report_end: toIso });
-    return { state: "pedido", inserted, updated, patch };
+    const plan = planMpReport(
+      { requestedAt: conn.report_requested_at, begin: conn.report_begin, end: conn.report_end, syncFrom: conn.sync_from },
+      Date.now(),
+      REPORT_EVERY_MS,
+    );
+    if (!plan.due) return out;
+    await requestReport(token, plan.begin, plan.end);
+    out.patch = { report_requested_at: new Date().toISOString(), report_begin: plan.begin, report_end: plan.end };
+    return { ...out, state: "pedido" };
   } catch (e) {
     if (e instanceof MpError && (e.status === 403 || e.status === 404 || e.status === 400)) {
-      // Hay cuentas sin acceso a reportes: se sigue con los pagos de la API y no se insiste por un día.
-      return { state: "sin_permiso", inserted, updated, patch: { report_requested_at: null, report_begin: fromIso, report_end: new Date(Date.now() + 12 * 3_600_000).toISOString() } };
+      // Se sigue con los pagos de la API, se guarda lo que contestó y no se toca la ventana: la historia se pide igual cuando ande.
+      logAdminError("mp.report", e);
+      out.patch = { report_requested_at: null };
+      return { ...out, state: "sin_permiso", error: `${e.status} · ${e.message}`.slice(0, 240), retryAt: new Date(Date.now() + REPORT_RETRY_MS).toISOString() };
     }
     throw e;
   }
@@ -400,7 +450,7 @@ export async function syncMpConnection(ctx: AdminCtx, connectionId: string): Pro
   const run = async (token: string) => {
     const payments = await fetchPayments(token, conn.mp_user_id, fromIso, nowIso);
     const up = await upsertLines(ctx, account, payments.lines, conn.id);
-    const report = await syncReport(ctx, conn, account, token, conn.sync_from && !conn.report_end ? conn.sync_from : fromIso, nowIso);
+    const report = await syncReport(ctx, conn, account, token);
     const matched = await autoMatchAccount(ctx, account.id);
     const summary: MpSyncSummary = {
       fetched: payments.fetched,
@@ -408,6 +458,8 @@ export async function syncMpConnection(ctx: AdminCtx, connectionId: string): Pro
       updated: up.updated + report.updated,
       matched,
       report: report.state,
+      report_error: report.error,
+      report_retry_at: report.retryAt,
       note: payments.truncated ? "Hay más de 1.000 pagos en una semana: puede faltar alguno hasta que llegue el reporte." : null,
     };
     await markConnection(ctx, conn.id, { status: "activa", synced_until: nowIso, last_sync_at: nowIso, last_sync_error: null, last_sync_summary: summary, ...report.patch });

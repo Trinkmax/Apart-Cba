@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findCandidates, matchStatement, meaningfulTokens, reconciliationTotals, type MatchLine, type MatchMovement } from "../matching";
-import { mpDescriptionKind, mpPaymentToLine, parseGenericStatement, parseMpReleaseReport, parseStatementRows } from "../statements";
+import { MP_REPORT_COLUMNS, mpDescriptionKind, mpPaymentToLine, mpReportDate, parseGenericStatement, parseMpReleaseReport, parseStatementRows, planMpReport } from "../statements";
 import { parseDelimited } from "../tabular";
 
 const line = (o: Partial<MatchLine> & { id: string }): MatchLine => ({
@@ -245,5 +245,47 @@ describe("extractos de cualquier banco", () => {
   it("dice qué falta cuando no puede", () => {
     expect(parseGenericStatement([["a", "b"], ["1", "2"]])).toMatchObject({ ok: false });
     expect(parseGenericStatement(parseDelimited("fecha;detalle\n01/11/2026;x"))).toMatchObject({ ok: false });
+  });
+});
+
+describe("reporte de liberaciones de Mercado Pago", () => {
+  const EVERY = 12 * 3_600_000;
+  const now = Date.parse("2026-12-01T19:00:00.000Z");
+
+  it("manda las fechas en UTC con Z y sin milisegundos", () => {
+    expect(mpReportDate("2026-10-01T03:00:00+00:00")).toBe("2026-10-01T03:00:00Z");
+    expect(mpReportDate("2026-12-01T18:45:01.789Z")).toBe("2026-12-01T18:45:01Z");
+  });
+
+  it("pide sólo columnas que el lector entiende, con el nombre de la API", () => {
+    expect(MP_REPORT_COLUMNS).toContain("DATE");
+    expect(MP_REPORT_COLUMNS).toContain("NET_DEBIT_AMOUNT");
+    expect(MP_REPORT_COLUMNS.every((c) => /^[A-Z_]+$/.test(c))).toBe(true);
+  });
+
+  it("el primero cubre desde que se conectó", () => {
+    expect(planMpReport({ requestedAt: null, begin: null, end: null, syncFrom: "2026-10-01T03:00:00+00:00" }, now, EVERY)).toEqual({
+      due: true,
+      begin: "2026-10-01T03:00:00Z",
+      end: "2026-12-01T19:00:00Z",
+    });
+  });
+
+  it("lo que dejaba un rechazo con el código viejo vuelve a pedir la historia, aunque la fecha ya haya pasado", () => {
+    // GINEPROMATIAS: conectada el 30/11 20:09, rechazo → begin=sync_from, end=+12 h.
+    const legacy = { requestedAt: null, begin: "2026-10-01T03:00:00+00:00", end: "2026-12-01T08:09:59.977+00:00", syncFrom: "2026-10-01T03:00:00+00:00" };
+    expect(planMpReport(legacy, now, EVERY)).toMatchObject({ due: true, begin: "2026-10-01T03:00:00Z" });
+    // MAMI8489594: el +12 h todavía no llegó y tampoco espera.
+    expect(planMpReport({ ...legacy, end: "2026-12-02T06:48:04.969+00:00" }, now, EVERY)).toMatchObject({ due: true });
+  });
+
+  it("después de leer uno, espera y pide los últimos días", () => {
+    const read = { requestedAt: null, begin: null, end: "2026-12-01T10:00:00Z", syncFrom: "2026-10-01T03:00:00Z" };
+    expect(planMpReport(read, now, EVERY)).toEqual({ due: false });
+    expect(planMpReport(read, now + 4 * 3_600_000, EVERY)).toMatchObject({ due: true, begin: "2026-11-28T10:00:00Z" });
+  });
+
+  it("con uno pedido no pide otro", () => {
+    expect(planMpReport({ requestedAt: "2026-12-01T18:00:00Z", begin: "2026-10-01T03:00:00Z", end: "2026-12-01T18:00:00Z", syncFrom: null }, now, EVERY)).toEqual({ due: false });
   });
 });

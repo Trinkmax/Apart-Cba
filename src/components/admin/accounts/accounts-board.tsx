@@ -26,7 +26,15 @@ export type BoardAccount = {
   entity_id: string | null;
   pending: number;
   hasStatement: boolean;
-  connection: { id: string; nickname: string | null; status: MpConnectionStatus; last_sync_at: string | null; last_sync_error: string | null } | null;
+  connection: {
+    id: string;
+    nickname: string | null;
+    status: MpConnectionStatus;
+    last_sync_at: string | null;
+    last_sync_error: string | null;
+    /** Mercado Pago no entrega el reporte de liberaciones: entran los cobros, no los retiros ni los pagos. Trae lo que contestó. */
+    onlyIncome: string | null;
+  } | null;
 };
 
 export type BoardEntity = { id: string; name: string; kind: "sociedad" | "persona"; color: string | null; cuit: string | null; tax_condition: TaxCondition | null; is_primary: boolean };
@@ -52,7 +60,12 @@ function AccountCard({ a, entities, canEdit, isOwner, mpConfigured }: { a: Board
       if (!r.ok) return void toast.error(r.error);
       const s = r.summary;
       toast.success(s.inserted ? `${plural(s.inserted, "movimiento nuevo", "movimientos nuevos")}${s.matched ? ` · ${s.matched} conciliados solos` : ""}.` : "Sin movimientos nuevos.", {
-        description: s.report === "pedido" ? "Pedí el reporte completo a Mercado Pago: tarda unos minutos y trae retiros, impuestos y el saldo." : (s.note ?? undefined),
+        description:
+          s.report === "pedido"
+            ? "Pedí el reporte completo a Mercado Pago: tarda unos minutos y trae retiros, impuestos y el saldo."
+            : s.report === "sin_permiso"
+              ? "Sólo entraron los cobros: Mercado Pago no entregó el reporte con los retiros y los pagos."
+              : (s.note ?? undefined),
       });
       router.refresh();
     });
@@ -157,6 +170,11 @@ function AccountCard({ a, entities, canEdit, isOwner, mpConfigured }: { a: Board
         ) : null}
       </div>
       {broken ? <p className="text-[11.5px] leading-snug text-amber-800 dark:text-amber-300">{c?.last_sync_error ?? "Dejó de sincronizar."}</p> : null}
+      {!broken && c?.onlyIncome ? (
+        <p className="text-[11.5px] leading-snug text-muted-foreground" title={c.onlyIncome}>
+          Sólo entran los cobros: Mercado Pago no entregó el reporte con los retiros y los pagos. Se vuelve a pedir solo.
+        </p>
+      ) : null}
     </li>
   );
 }

@@ -93,6 +93,36 @@ const MP = {
 
 const MP_KNOWN = Object.values(MP).flat();
 
+/** Las columnas que se le piden a Mercado Pago al crear la configuración del reporte: las que este archivo sabe leer. */
+export const MP_REPORT_COLUMNS: readonly string[] = Object.values(MP).map((names) => names[0]);
+
+/** Mercado Pago pide las fechas del reporte en UTC, con «Z» y sin milisegundos. */
+export function mpReportDate(iso: string): string {
+  return new Date(iso).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export type MpReportState = { requestedAt: string | null; begin: string | null; end: string | null; syncFrom: string | null };
+
+/**
+ * Qué reporte pedir. Estados de las tres columnas:
+ *   - pedido y esperando: `requestedAt` con `begin`/`end`;
+ *   - leído hasta `end`: sin `requestedAt` ni `begin`;
+ *   - nunca leído: sin `end`, o lo que dejaba el código viejo cuando Mercado
+ *     Pago rechazaba el pedido (`begin` y `end` sin `requestedAt`). Ese caso
+ *     tiene que volver a pedir DESDE QUE SE CONECTÓ: si no, el primer reporte,
+ *     el que trae la historia, no se pide nunca.
+ * El primero cubre desde `syncFrom`; después, los últimos días (un movimiento
+ * puede liberarse tarde, y el `external_id` evita duplicados).
+ */
+export function planMpReport(s: MpReportState, nowMs: number, everyMs: number): { due: false } | { due: true; begin: string; end: string } {
+  if (s.requestedAt) return { due: false };
+  const DAY = 86_400_000;
+  const readUntil = !s.begin && s.end ? Date.parse(s.end) : null;
+  if (readUntil !== null && nowMs - readUntil < everyMs) return { due: false };
+  const from = readUntil !== null ? readUntil - 3 * DAY : s.syncFrom ? Date.parse(s.syncFrom) : nowMs - 45 * DAY;
+  return { due: true, begin: mpReportDate(new Date(from).toISOString()), end: mpReportDate(new Date(nowMs).toISOString()) };
+}
+
 /** `payment`, `refund`, `tax_iibb_cordoba`… → de qué se trata, en criollo. */
 export function mpDescriptionKind(description: string, direction: "in" | "out"): { kind: LineKind; label: string } {
   const d = foldKey(description).replace(/ /g, "_");
