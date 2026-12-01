@@ -7,8 +7,10 @@ import { LiveRefresh } from "@/components/realtime/live-refresh";
 import { DebtsView } from "@/components/cash/control/debts-view";
 
 export default async function DeudasPage() {
-  const { role } = await getCurrentOrg();
+  const { organization, role } = await getCurrentOrg();
   if (!can(role, "cash", "view")) redirect("/dashboard");
+  // Va con el módulo Administración (encendido por organización desde /superadmin).
+  if (!organization.admin_enabled) redirect("/dashboard/caja");
   const data = await getDebtsOverview();
 
   return (

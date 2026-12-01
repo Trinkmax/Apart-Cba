@@ -23,7 +23,8 @@ export default async function CajaPage({
 }: {
   searchParams: Promise<{ q?: string }>;
 }) {
-  const { role } = await getCurrentOrg();
+  const { organization, role } = await getCurrentOrg();
+  const controlOn = Boolean(organization.admin_enabled);
   if (!can(role, "cash", "view")) redirect("/dashboard");
   const { q } = await searchParams;
   const [accounts, movements, units, balancesMap, control, debts] = await Promise.all([
@@ -31,10 +32,10 @@ export default async function CajaPage({
     listMovements({ limit: 100 }),
     listUnitRefs(),
     getAccountBalances(),
-    getCashControl(),
-    getDebtsOverview(),
+    controlOn ? getCashControl() : null,
+    controlOn ? getDebtsOverview() : null,
   ]);
-  const statusByAccount = Object.fromEntries(control.accounts.map((a) => [a.id, controlStatus(a, control.nowMs)]));
+  const statusByAccount = control ? Object.fromEntries(control.accounts.map((a) => [a.id, controlStatus(a, control.nowMs)])) : undefined;
   const balances = accounts.map((a) => balancesMap[a.id] ?? 0);
   const unitsForMovement = units.map((u) => ({ id: u.id, code: u.code, name: u.name }));
   const canManageAccounts = can(role, "cash", "update") && can(role, "cash", "delete");
@@ -88,7 +89,7 @@ export default async function CajaPage({
         </div>
       </div>
 
-      <ControlStrip control={control} debts={debts} />
+      {control && debts ? <ControlStrip control={control} debts={debts} /> : null}
 
       {/* Totals por moneda */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">

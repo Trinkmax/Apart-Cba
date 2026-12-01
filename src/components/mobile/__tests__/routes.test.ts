@@ -137,8 +137,6 @@ describe("routeMeta", () => {
   it("Caja, Resultados y Liquidaciones son la misma sección", () => {
     for (const [path, sub] of [
       ["/dashboard/caja", "caja"],
-      ["/dashboard/caja/arqueo", "arqueo"],
-      ["/dashboard/caja/deudas", "deudas"],
       ["/dashboard/resultados", "resultados"],
       ["/dashboard/liquidaciones", "liquidaciones"],
       ["/dashboard/propietarios", "propietarios"],
@@ -146,6 +144,16 @@ describe("routeMeta", () => {
       expect(routeMeta(path, admin)).toMatchObject({ tab: "caja", subtab: sub, kind: "root" });
     }
     expect(routeMeta("/dashboard/caja/acc-1", admin)).toMatchObject({ tab: "caja", kind: "sub", title: "Cuenta" });
+  });
+
+  it("Arqueo y Deudas sólo existen con Administración encendido", () => {
+    const withAdmin: ShellContext = { ...admin, adminEnabled: true };
+    expect(routeMeta("/dashboard/caja/arqueo", withAdmin)).toMatchObject({ tab: "caja", subtab: "arqueo", kind: "root" });
+    expect(routeMeta("/dashboard/caja/deudas", withAdmin)).toMatchObject({ tab: "caja", subtab: "deudas", kind: "root" });
+    const subtabs = (c: ShellContext) => routeMeta("/dashboard/caja", c).subtabs.map((s) => s.id);
+    expect(subtabs(withAdmin)).toEqual(expect.arrayContaining(["arqueo", "deudas"]));
+    expect(subtabs(admin)).not.toContain("arqueo");
+    expect(subtabs(admin)).not.toContain("deudas");
   });
 
   it("las pantallas de /m de un admin caen en su sección", () => {

@@ -129,7 +129,7 @@ export function AccountFormDialog({
             </div>
           ) : (
             <div className="space-y-1.5">
-              <Label>{isEdit ? "Saldo inicial" : "¿Cuánto hay hoy en esta cuenta?"}</Label>
+              <Label>Saldo inicial</Label>
               <Input
                 type="number"
                 step="0.01"
@@ -139,9 +139,8 @@ export function AccountFormDialog({
                 placeholder="0,00"
               />
               <p className="text-[11px] text-muted-foreground leading-snug">
-                {isEdit
-                  ? "Esta cuenta todavía no tiene punto de partida: ponéselo desde Arqueo para que su saldo sea el real."
-                  : "Es el saldo con el que arranca. Desde ahora se suma todo lo que entra y sale."}
+                Saldo de apertura de la cuenta. El saldo actual se calcula sumando los movimientos.
+                {isEdit && " Al modificarlo, el saldo actual se ajusta sin alterar los movimientos históricos."}
               </p>
             </div>
           )}

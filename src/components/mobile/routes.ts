@@ -200,6 +200,8 @@ const S = {
     label: "Arqueo",
     icon: "arqueo",
     resource: "cash",
+    // Arqueo y Deudas van con Administración: se prenden por organización (hoy, Apart CBA).
+    module: "admin",
     keywords: "saldo inicial punto de partida contar efectivo billetes control diferencia",
   },
   deudas: {
@@ -208,6 +210,7 @@ const S = {
     label: "Deudas",
     icon: "deudas",
     resource: "cash",
+    module: "admin",
     keywords: "me deben debo cobrar pagar pendientes propietario a favor",
   },
   resultados: {

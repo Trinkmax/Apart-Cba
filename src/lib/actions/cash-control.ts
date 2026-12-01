@@ -36,8 +36,18 @@ function revalidateControl(extra: string[] = []) {
 async function context() {
   const session = await requireSession();
   const { organization, role } = await getCurrentOrg();
-  return { session, organization, role, admin: createAdminClient(), tz: organization.timezone || DEFAULT_ORG_TIMEZONE };
+  return {
+    session,
+    organization,
+    role,
+    admin: createAdminClient(),
+    tz: organization.timezone || DEFAULT_ORG_TIMEZONE,
+    // Arqueo y Deudas van con el módulo Administración: se prenden por organización (hoy, Apart CBA).
+    enabled: Boolean(organization.admin_enabled),
+  };
 }
+
+const OFF = "Arqueo y Deudas no están encendidos para esta organización.";
 
 async function balancesOf(admin: ReturnType<typeof createAdminClient>, orgId: string): Promise<Record<string, number>> {
   const { data, error } = await admin.rpc("get_account_balances", { p_org_id: orgId });
@@ -88,8 +98,8 @@ export type CashControl = {
 };
 
 export async function getCashControl(): Promise<CashControl> {
-  const { organization, role, admin, tz } = await context();
-  if (await getOwnerScope()) return { accounts: [], canStart: false, canCount: false, todayYmd: todayYmdInTz(tz), nowMs: Date.now() };
+  const { organization, role, admin, tz, enabled } = await context();
+  if (!enabled || (await getOwnerScope())) return { accounts: [], canStart: false, canCount: false, todayYmd: todayYmdInTz(tz), nowMs: Date.now() };
   const [{ data: accs, error }, balances, { data: counts }] = await Promise.all([
     admin.from("cash_accounts").select("*").eq("organization_id", organization.id).eq("active", true).order("display_order").order("name"),
     balancesOf(admin, organization.id),
@@ -169,7 +179,8 @@ const startSchema = z.object({
  * suman). Queda anotado en el historial de arqueos.
  */
 export async function setStartingBalances(input: z.input<typeof startSchema>): Promise<{ ok: true; saved: number } | Fail> {
-  const { session, organization, role, admin } = await context();
+  const { session, organization, role, admin, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (role !== "admin") return fail("El saldo inicial lo pone quien administra la cuenta (rol administrador).");
   const parsed = startSchema.safeParse(input);
   if (!parsed.success) return fail("Revisá los importes.");
@@ -228,7 +239,8 @@ const countSchema = z.object({
  * lee Caja: no es ganancia ni gasto) y el saldo queda igual a lo contado.
  */
 export async function saveCashCount(input: z.input<typeof countSchema>): Promise<{ ok: true; difference: number; adjusted: boolean } | Fail> {
-  const { session, organization, role, admin } = await context();
+  const { session, organization, role, admin, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (!can(role, "cash", "update")) return fail("No tenés permiso para arquear Caja.");
   const parsed = countSchema.safeParse(input);
   if (!parsed.success) return fail("Revisá el importe contado.");
@@ -356,10 +368,10 @@ export type DebtsOverview = {
 const OTA_SOURCES = new Set(["airbnb", "booking", "expedia", "vrbo"]);
 
 export async function getDebtsOverview(): Promise<DebtsOverview> {
-  const { organization, role, admin, tz } = await context();
+  const { organization, role, admin, tz, enabled } = await context();
   const todayYmd = todayYmdInTz(tz);
   const empty: DebtsOverview = { manual: [], settlements: [], guests: [], owners: [], accounts: [], startedAt: null, todayYmd, canEdit: false, canPaySettlements: false };
-  if ((await getOwnerScope()) || !can(role, "cash", "view")) return empty;
+  if (!enabled || (await getOwnerScope()) || !can(role, "cash", "view")) return empty;
 
   const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
   const [debtsRes, settlementsRes, guestsRes, ownersRes, accountsRes] = await Promise.all([
@@ -484,7 +496,8 @@ const debtSchema = z.object({
 });
 
 export async function createDebt(input: z.input<typeof debtSchema>): Promise<{ ok: true; id: string } | Fail> {
-  const { session, organization, role, admin, tz } = await context();
+  const { session, organization, role, admin, tz, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (!can(role, "cash", "create")) return fail("No tenés permiso para cargar deudas.");
   const parsed = debtSchema.safeParse(input);
   if (!parsed.success) {
@@ -533,7 +546,8 @@ const settleSchema = z.object({
 
 /** Cobra o paga (todo o una parte) una deuda cargada a mano: entra a Caja y la deuda se descuenta sola. */
 export async function settleDebt(input: z.input<typeof settleSchema>): Promise<{ ok: true; remaining: number } | Fail> {
-  const { session, organization, role, admin, tz } = await context();
+  const { session, organization, role, admin, tz, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (!can(role, "cash", "create")) return fail("No tenés permiso para registrar movimientos de Caja.");
   const parsed = settleSchema.safeParse(input);
   if (!parsed.success) return fail("Revisá el importe y la fecha.");
@@ -576,7 +590,8 @@ export async function settleDebt(input: z.input<typeof settleSchema>): Promise<{
 }
 
 export async function cancelDebt(debtId: string): Promise<{ ok: true } | Fail> {
-  const { session, organization, role, admin } = await context();
+  const { session, organization, role, admin, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (!can(role, "cash", "update")) return fail("No tenés permiso para anular deudas.");
   if (!z.string().uuid().safeParse(debtId).success) return fail("Deuda inválida.");
   const { error } = await admin
@@ -600,7 +615,8 @@ const settlementPaySchema = z.object({
 
 /** Cobra (neto negativo) o paga (neto positivo) una liquidación entera, por el circuito de siempre. */
 export async function settleSettlement(input: z.input<typeof settlementPaySchema>): Promise<{ ok: true } | Fail> {
-  const { tz } = await context();
+  const { tz, enabled } = await context();
+  if (!enabled) return fail(OFF);
   const parsed = settlementPaySchema.safeParse(input);
   if (!parsed.success) return fail("Revisá la cuenta y la fecha.");
   const v = parsed.data;
@@ -624,7 +640,8 @@ const catchUpSchema = z.object({
  * saldo inicial ya incluía esa plata. Va de a 25 (el navegador manda tandas).
  */
 export async function markSettlementsSettledBeforeStart(input: z.input<typeof catchUpSchema>): Promise<{ ok: true; done: number; failed: Array<{ id: string; error: string }> } | Fail> {
-  const { organization, role, admin } = await context();
+  const { organization, role, admin, enabled } = await context();
+  if (!enabled) return fail(OFF);
   if (!can(role, "settlements", "update")) return fail("No tenés permiso para registrar pagos de liquidaciones.");
   const parsed = catchUpSchema.safeParse(input);
   if (!parsed.success) return fail("Elegí la cuenta y las liquidaciones.");

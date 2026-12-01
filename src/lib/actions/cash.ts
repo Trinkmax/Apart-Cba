@@ -513,11 +513,12 @@ export async function createAccount(input: AccountInput) {
       .eq("organization_id", organization.id)
       .eq("is_expense_default", true);
   }
-  // Una cuenta nueva arranca HOY con el saldo que se escribió (migración 085):
-  // si después se cargan movimientos viejos, son historia y no lo cambian.
+  // Donde hay Arqueo (módulo Administración), una cuenta nueva arranca HOY con
+  // el saldo que se escribió (migración 085): si después se cargan movimientos
+  // viejos, son historia y no lo cambian. En las demás, como siempre.
   const { data, error } = await admin
     .from("cash_accounts")
-    .insert({ ...validated, organization_id: organization.id, opening_balance_at: new Date().toISOString() })
+    .insert({ ...validated, organization_id: organization.id, ...(organization.admin_enabled ? { opening_balance_at: new Date().toISOString() } : {}) })
     .select()
     .single();
   if (error) throw new Error(error.message);
