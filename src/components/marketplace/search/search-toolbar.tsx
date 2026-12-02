@@ -6,7 +6,7 @@ import { stayLabel, type SearchMode, type SearchState } from "@/lib/marketplace/
 import { cn } from "@/lib/utils";
 import { ModeToggle } from "./mode-toggle";
 import { ResponsivePicker } from "./responsive-picker";
-import { SearchEditorBody, SearchEditorFooter } from "./search-editor";
+import { SearchEditorFooter, SearchEditorPanel, SearchEditorSheet } from "./search-editor";
 import { draftFromState, draftToState, useSearchDraft } from "./use-search-draft";
 
 const MODE_LABELS = {
@@ -58,9 +58,19 @@ export function SearchToolbar({
     onChange(draftToState({ ...draftFromState(state), mode }, state));
   }
 
+  // Con el buscador abierto queda encendida sólo la píldora: el panel trae su
+  // propio "Por noches | Por meses" y dos iguales a la vista confunden.
+  const dimmed = editorOpen && "md:opacity-35";
+
   return (
     // < lg: más baja (py-2) y con una sombra suave: se lee como una capa sobre las fotos que pasan por debajo.
-    <div className="sticky top-16 z-30 border-b border-cream-300 bg-cream/95 backdrop-blur-md supports-[backdrop-filter]:bg-cream/80 lg:top-[72px] max-lg:shadow-[0_10px_24px_-20px_rgb(6_32_27/0.45)]">
+    <div
+      className={cn(
+        "sticky top-16 z-30 border-b border-cream-300 bg-cream/95 backdrop-blur-md supports-[backdrop-filter]:bg-cream/80 lg:top-[72px] max-lg:shadow-[0_10px_24px_-20px_rgb(6_32_27/0.45)]",
+        // Opaca con el buscador abierto: si no, se le transparenta el velo de los resultados.
+        editorOpen && "md:bg-cream md:supports-[backdrop-filter]:bg-cream",
+      )}
+    >
       <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2.5 sm:gap-3 sm:px-6 lg:px-8 max-lg:py-2 max-[374px]:gap-1.5">
         <SearchPill
           state={state}
@@ -74,7 +84,7 @@ export function SearchToolbar({
           value={view}
           onChange={changeMode}
           labels={MODE_LABELS}
-          className="shrink-0"
+          className={cn("shrink-0 transition-opacity duration-200", dimmed)}
           // 360 px: sin esto no entra "¿Cuándo venís?" en la píldora.
           itemClassName="max-[374px]:px-2.5"
         />
@@ -84,11 +94,12 @@ export function SearchToolbar({
           aria-label={filterCount > 0 ? `Filtros (${filterCount} activos)` : "Filtros"}
           aria-haspopup="dialog"
           className={cn(
-            "relative inline-flex h-11 shrink-0 items-center gap-2 rounded-full border bg-paper font-apart text-[0.9375rem] font-semibold text-forest-700 outline-none transition-colors",
+            "relative inline-flex h-11 shrink-0 items-center gap-2 rounded-full border bg-paper font-apart text-[0.9375rem] font-semibold text-forest-700 outline-none transition-[color,border-color,opacity] duration-200",
             "size-11 justify-center sm:w-auto sm:px-4",
             "hover:border-forest-700/45 focus-visible:ring-[3px] focus-visible:ring-forest-500/40",
             filterCount > 0 ? "border-forest-700/60" : "border-cream-400",
             "sm:ml-auto",
+            dimmed,
           )}
         >
           <SlidersHorizontal aria-hidden className="size-[1.1rem]" />
@@ -151,6 +162,7 @@ function SearchPill({
         // Por debajo de 400 px no entra el ícono: sólo el texto, con menos aire para que "Agregá huéspedes" no se corte.
         "flex h-12 w-full min-w-0 items-center gap-2.5 rounded-full bg-paper pl-1.5 pr-4 text-left font-apart shadow-apart-sm ring-1 ring-cream-300 outline-none transition-shadow max-[399px]:pl-3.5 max-sm:pr-2.5",
         "hover:shadow-apart-md focus-visible:ring-[3px] focus-visible:ring-forest-500/40",
+        "md:aria-expanded:shadow-apart-md md:aria-expanded:ring-2 md:aria-expanded:ring-forest-700/70",
       )}
     >
       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-coral-700 text-white max-[399px]:hidden">
@@ -173,8 +185,11 @@ function SearchPill({
         trigger={trigger}
         title="Tu búsqueda"
         description="Elegí fechas y cuántos son."
-        desktop={<SearchEditorBody draft={draft} handlers={handlers} layout="desktop" onSubmit={apply} />}
-        mobile={<SearchEditorBody draft={draft} handlers={handlers} layout="mobile" />}
+        // La píldora vive en una barra fija: con el panel abierto la página se
+        // queda quieta (si no, la rueda movía los resultados de atrás y no el panel).
+        modal
+        desktop={<SearchEditorPanel draft={draft} handlers={handlers} onSubmit={apply} />}
+        mobile={<SearchEditorSheet draft={draft} handlers={handlers} />}
         mobileFooter={<SearchEditorFooter draft={draft} onClear={() => setDates(null, null)} onSubmit={apply} />}
       />
     </div>

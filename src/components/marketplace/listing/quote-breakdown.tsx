@@ -6,7 +6,7 @@ import { monthsLabel, nightsLabel, type StayEvaluation } from "@/lib/marketplace
 
 function Row({ label, value, strong, className }: { label: React.ReactNode; value: React.ReactNode; strong?: boolean; className?: string }) {
   return (
-    <div className={cn("flex items-baseline justify-between gap-4", className)}>
+    <div className={cn("flex items-baseline justify-between gap-3", className)}>
       <dt className={cn("min-w-0", strong ? "font-bold text-forest-700" : "text-ink-700")}>{label}</dt>
       <dd className={cn("shrink-0 tabular-nums", strong ? "text-lg font-extrabold text-forest-700" : "text-ink-900")}>{value}</dd>
     </div>
@@ -38,13 +38,13 @@ export function QuoteBreakdown({
   if (evaluation.kind === "nightly") {
     const perNight = evaluation.nights > 0 ? evaluation.subtotal / evaluation.nights : 0;
     return (
-      <div className={cn("space-y-3", className)}>
-        <dl className="space-y-2 text-[0.9375rem]">
+      <div className={cn("space-y-3 short:space-y-2.5", className)}>
+        <dl className="space-y-2 text-[0.9375rem] short:space-y-1.5">
           <Row label={`${fmt(perNight)} × ${nightsLabel(evaluation.nights)}`} value={fmt(evaluation.subtotal)} />
           {evaluation.cleaningFee > 0 ? <Row label="Limpieza" value={fmt(evaluation.cleaningFee)} /> : null}
-          <Row label="Total" value={fmt(evaluation.total)} strong className="border-t border-cream-300 pt-2.5" />
+          <Row label="Total" value={fmt(evaluation.total)} strong className="border-t border-cream-300 pt-2.5 short:pt-1.5" />
         </dl>
-        <dl className="space-y-1.5 rounded-2xl bg-leaf-100 px-4 py-3 text-[0.875rem]">
+        <dl className="space-y-1.5 rounded-2xl bg-leaf-100 px-4 py-3 text-[0.875rem] short:space-y-1 short:py-2">
           {evaluation.sena != null ? (
             <>
               <Row

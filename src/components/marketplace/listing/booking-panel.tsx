@@ -1,11 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, Info, Mail } from "lucide-react";
 import { WhatsAppIcon } from "@/components/marketplace/shell/whatsapp-icon";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ApartButton } from "@/components/marketplace/brand/apart-button";
+import { containWheel } from "@/components/marketplace/search/contain-wheel";
+import { HEADER_INSET, PANEL_MARGIN, calmScroll } from "@/components/marketplace/search/make-room";
+import { PICKER_PANEL_CLASS, PickerBody } from "@/components/marketplace/search/responsive-picker";
 import { cn } from "@/lib/utils";
 import { useListingStay } from "./stay-context";
 import { StayCalendarFooter, StayRangeCalendar, StayStartCalendar } from "./stay-calendar";
@@ -18,21 +21,35 @@ import { DateCells, MonthsStepper, PriceHeadline, ViewToggle } from "./booking-p
  * calendario en Popover) y la hoja de mobile (variant "sheet", calendario a la
  * vista). El estado vive en ListingStayProvider: los dos muestran lo mismo.
  */
-export function BookingPanel({ variant = "aside", className }: { variant?: "aside" | "sheet"; className?: string }) {
+export function BookingPanel({
+  variant = "aside",
+  cardRef,
+}: {
+  variant?: "aside" | "sheet";
+  /** "aside": la tarjeta entera, para abrir el calendario a su costado. */
+  cardRef?: React.RefObject<HTMLElement | null>;
+}) {
   const { evaluation, view, listing, settings, consult, dateRequest, months } = useListingStay();
   const [calOpen, setCalOpen] = useState(false);
   const calendarRef = useRef<HTMLDivElement>(null);
   const guestsRef = useRef<HTMLButtonElement>(null);
+  const aside = variant === "aside";
 
   // "Elegí otras fechas" desde otro lugar de la página (aviso ?error=).
   const [seenRequest, setSeenRequest] = useState(dateRequest.n);
   if (dateRequest.n !== seenRequest) {
     setSeenRequest(dateRequest.n);
-    if (variant === "aside" && dateRequest.target === "desktop") setCalOpen(true);
+    if (aside && dateRequest.target === "desktop") setCalOpen(true);
   }
+  // El aviso está arriba de todo y la tarjeta, debajo de las fotos: la trae a la
+  // vista (si no, el calendario se abría fuera de la pantalla).
+  useEffect(() => {
+    if (!aside || dateRequest.n === 0 || dateRequest.target !== "desktop") return;
+    cardRef?.current?.scrollIntoView({ block: "start", behavior: calmScroll() });
+  }, [aside, cardRef, dateRequest]);
 
   function openDates() {
-    if (variant === "aside") {
+    if (aside) {
       setCalOpen(true);
       return;
     }
@@ -48,19 +65,23 @@ export function BookingPanel({ variant = "aside", className }: { variant?: "asid
       ? "Todavía no pagás nada. Queda confirmada al instante."
       : `Todavía no pagás nada. Te confirmamos en menos de ${hours} h.`;
 
+  const orByMail = Boolean(consultMode && consult.whatsappUrl && consult.mailtoUrl);
+
   const calendar =
     view === "mes" ? (
-      <StayStartCalendar numberOfMonths={variant === "aside" ? 2 : 1} onPick={() => setCalOpen(false)} />
+      <StayStartCalendar numberOfMonths={aside ? 2 : 1} onPick={() => setCalOpen(false)} />
     ) : (
-      <StayRangeCalendar numberOfMonths={variant === "aside" ? 2 : 1} onComplete={() => setCalOpen(false)} />
+      <StayRangeCalendar numberOfMonths={aside ? 2 : 1} onComplete={() => setCalOpen(false)} />
     );
 
-  return (
-    <div className={cn("space-y-5", className)}>
-      <PriceHeadline />
-      <ViewToggle />
+  const body = (
+    <>
+      <div className="space-y-5 short:flex short:items-start short:justify-between short:gap-4 short:space-y-0">
+        <PriceHeadline />
+        <ViewToggle />
+      </div>
 
-      {variant === "sheet" ? (
+      {aside ? null : (
         <div ref={calendarRef} className="scroll-mt-4 overflow-hidden rounded-3xl bg-paper ring-1 ring-cream-300">
           <p className="px-4 pt-3 text-[0.6875rem] font-bold uppercase tracking-[0.14em] text-forest-600">
             {view === "mes" ? "Desde cuándo" : "Tus fechas"}
@@ -68,33 +89,49 @@ export function BookingPanel({ variant = "aside", className }: { variant?: "asid
           {calendar}
           <StayCalendarFooter />
         </div>
-      ) : null}
+      )}
 
       <div className="overflow-hidden rounded-2xl bg-paper ring-1 ring-cream-400">
-        {variant === "aside" ? (
+        {aside ? (
           <Popover open={calOpen} onOpenChange={setCalOpen}>
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="block w-full transition-colors hover:bg-cream-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-forest-500/40"
+                className={cn(
+                  "block w-full transition-colors hover:bg-cream-50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-forest-500/40",
+                  calOpen && "bg-cream-50",
+                )}
               >
                 <DateCells />
               </button>
             </PopoverTrigger>
+            {cardRef ? <PopoverAnchor virtualRef={cardRef as React.RefObject<HTMLElement>} /> : null}
+            {/* Al costado de la tarjeta, no debajo de las fechas: debajo tapaba los
+                huéspedes y el botón, y en una notebook no entraba (se abría para
+                arriba, cortado, sin el nombre del mes ni las flechas). Así se ven
+                juntos el calendario y lo que va cambiando en la tarjeta. */}
             <PopoverContent
-              align="end"
-              sideOffset={10}
-              className="max-h-[80vh] w-auto max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-3xl border-cream-300 bg-paper p-0 font-apart shadow-apart-lg"
+              ref={containWheel}
+              side="left"
+              align="start"
+              sideOffset={PANEL_MARGIN}
+              collisionPadding={{ top: HEADER_INSET, right: PANEL_MARGIN, bottom: PANEL_MARGIN, left: PANEL_MARGIN }}
+              aria-label={view === "mes" ? "Desde cuándo" : "Tus fechas"}
+              onInteractOutside={(e) => {
+                // La tarjeta es parte de lo mismo: sumar un huésped no cierra el calendario.
+                if (cardRef?.current?.contains(e.target as Node)) e.preventDefault();
+              }}
+              className={PICKER_PANEL_CLASS}
             >
-              {calendar}
-              <StayCalendarFooter />
+              <PickerBody className="p-0 squat:p-0">{calendar}</PickerBody>
+              <StayCalendarFooter className="shrink-0" />
             </PopoverContent>
           </Popover>
         ) : (
           <DateCells />
         )}
-        {view === "mes" ? <MonthsStepper className="border-t border-cream-300 px-4 py-3" /> : null}
-        <GuestsStepper ref={guestsRef} className="border-t border-cream-300 px-4 py-3" />
+        {view === "mes" ? <MonthsStepper className="border-t border-cream-300 px-4 py-3 short:py-2" /> : null}
+        <GuestsStepper ref={guestsRef} className="border-t border-cream-300 px-4 py-3 short:py-2" />
       </div>
 
       <StatusNote />
@@ -105,20 +142,60 @@ export function BookingPanel({ variant = "aside", className }: { variant?: "asid
         instant={listing.instant_book}
         months={view === "mes" ? months : null}
       />
+    </>
+  );
 
-      <div className="space-y-2.5">
-        <PanelCta onDates={openDates} onGuests={() => guestsRef.current?.focus()} />
-        {consultMode && consult.whatsappUrl && consult.mailtoUrl ? (
-          <p className="text-center text-sm text-ink-500">
-            o{" "}
-            <a href={consult.mailtoUrl} className="font-semibold text-forest-700 underline decoration-forest-700/30 underline-offset-4 hover:decoration-forest-700">
-              escribinos por mail
-            </a>
-          </p>
-        ) : null}
-        <p className="text-center text-[0.8125rem] leading-relaxed text-ink-500">{micro}</p>
-      </div>
+  const actions = (
+    // gap y no space-y: el enlace de WhatsApp, oculto en pantallas altas, dejaba su margen.
+    <div className="flex flex-col gap-2.5 short:gap-1.5 lg:squat:gap-1">
+      <PanelCta onDates={openDates} onGuests={() => guestsRef.current?.focus()} />
+      {orByMail ? (
+        <p className={cn("text-center text-ink-500", aside ? "text-[0.8125rem] leading-relaxed" : "text-sm")}>
+          o{" "}
+          <a href={consult.mailtoUrl ?? undefined} className="font-semibold text-forest-700 underline decoration-forest-700/30 underline-offset-4 hover:decoration-forest-700">
+            escribinos por mail
+          </a>
+          {/* En la tarjeta, todo en un renglón: por mes es la vista más alta. */}
+          {aside ? `. ${micro}` : null}
+        </p>
+      ) : null}
+      {orByMail && aside ? null : <p className="text-center text-[0.8125rem] leading-relaxed text-ink-500">{micro}</p>}
+      {/* Notebook: el WhatsApp va acá, al lado de la duda, y no flotando encima de los importes. */}
+      {aside && !consultMode && consult.whatsappUrl ? (
+        <a
+          href={consult.whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hidden items-center gap-1.5 self-center rounded-full px-2 py-1 text-[0.8125rem] font-semibold text-forest-700 outline-none hover:underline hover:underline-offset-4 focus-visible:ring-[3px] focus-visible:ring-forest-500/40 short:flex"
+        >
+          <WhatsAppIcon className="size-4 text-[#1fa855]" />
+          ¿Dudas? Escribinos por WhatsApp
+        </a>
+      ) : null}
     </div>
+  );
+
+  if (!aside) {
+    return (
+      <div className="space-y-5">
+        {body}
+        {actions}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="scroll-cue min-h-0 space-y-5 overflow-x-hidden overflow-y-auto overscroll-contain px-6 pt-6 xl:px-7 xl:pt-7 short:space-y-3.5 short:px-5 short:pt-4 lg:squat:space-y-2.5">
+        {body}
+      </div>
+      <div
+        // Con esto, en una notebook el botón flotante de WhatsApp se esconde (va acá adentro).
+        data-wa-dock={consult.whatsappUrl ? "" : undefined}
+        className="shrink-0 px-6 pt-5 pb-6 xl:px-7 xl:pb-7 short:px-5 short:pt-3 short:pb-2.5 lg:squat:pt-2.5 lg:squat:pb-2"
+      >
+        {actions}
+      </div>
+    </>
   );
 }
 
@@ -160,7 +237,7 @@ function StatusNote() {
 function PanelCta({ onDates, onGuests }: { onDates: () => void; onGuests: () => void }) {
   const { evaluation, consult } = useListingStay();
   const cta = evaluation.cta;
-  const full = "w-full";
+  const full = "w-full short:h-12 short:text-[1.0625rem] lg:squat:h-11";
 
   switch (cta.kind) {
     case "request":

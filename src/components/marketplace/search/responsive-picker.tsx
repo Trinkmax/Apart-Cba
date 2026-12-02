@@ -5,12 +5,30 @@ import { X } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { useIsDesktop } from "./stepper";
+import { PANEL_MARGIN, PANEL_OFFSET } from "./make-room";
+import { usePickerPopover } from "./stepper";
 
 /**
- * Un selector que en desktop es un Popover anclado a sus campos y en mobile
- * una hoja a pantalla completa con encabezado, cuerpo scrolleable y pie fijo.
- * Los campos (trigger) los dibuja quien lo usa y abren con `onOpenChange(true)`.
+ * Un panel flotante de la web: nunca más alto que el lugar que tiene (lo mide
+ * Radix), con el scroll adentro (`PickerBody`) y lo demás fijo.
+ */
+export const PICKER_PANEL_CLASS =
+  "flex max-h-(--radix-popover-content-available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden " +
+  "rounded-3xl border-cream-300 bg-paper p-0 font-apart shadow-apart-lg " +
+  "duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:duration-150";
+
+/**
+ * Un selector que en escritorio es un panel anclado a sus campos y en el
+ * teléfono una hoja a pantalla completa con encabezado, cuerpo y pie fijo.
+ *
+ * El panel nunca es más alto que el lugar que tiene en la ventana: si el
+ * contenido no entra, scrollea `PickerBody` y el resto (los botones) queda a la
+ * vista. `desktop` se arma con `PickerBody` y, abajo, lo que no tiene que moverse.
+ *
+ * `modal` es para los campos que viven en una barra fija (/buscar): bajar la
+ * página no los mueve, así que mientras el panel está abierto la página se queda
+ * quieta. Los que se mueven con la página (la portada) no lo necesitan: si el
+ * panel no entra, antes de abrir le hacen lugar (`makeRoomFor`).
  */
 export function ResponsivePicker({
   open,
@@ -22,10 +40,12 @@ export function ResponsivePicker({
   mobile,
   mobileFooter,
   align = "start",
+  modal = false,
   contentClassName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Los campos: los dibuja quien lo usa y abren con `onOpenChange(true)`. */
   trigger: React.ReactNode;
   title: string;
   description?: string;
@@ -33,9 +53,11 @@ export function ResponsivePicker({
   mobile: React.ReactNode;
   mobileFooter?: React.ReactNode;
   align?: "start" | "center" | "end";
+  /** Escritorio: con el panel abierto, la página de atrás no scrollea ni recibe clicks. */
+  modal?: boolean;
   contentClassName?: string;
 }) {
-  const isDesktop = useIsDesktop();
+  const isPopover = usePickerPopover();
   const anchorRef = useRef<HTMLDivElement>(null);
   // El campo que abrió el selector: sin PopoverTrigger, Radix devolvía el foco
   // a un trigger que no existe y caía en <body> (el teclado perdía su lugar).
@@ -46,9 +68,9 @@ export function ResponsivePicker({
     if (field) returnFocusRef.current = field;
   }
 
-  if (isDesktop) {
+  if (isPopover) {
     return (
-      <Popover open={open} onOpenChange={onOpenChange}>
+      <Popover open={open} onOpenChange={onOpenChange} modal={modal}>
         <PopoverAnchor asChild>
           <div ref={anchorRef} onPointerDownCapture={rememberField} onFocusCapture={rememberField}>
             {trigger}
@@ -56,7 +78,8 @@ export function ResponsivePicker({
         </PopoverAnchor>
         <PopoverContent
           align={align}
-          sideOffset={10}
+          sideOffset={PANEL_OFFSET}
+          collisionPadding={PANEL_MARGIN}
           aria-label={title}
           onInteractOutside={(e) => {
             // Click en los propios campos: lo manejan ellos (evita cerrar y reabrir).
@@ -71,10 +94,7 @@ export function ResponsivePicker({
             const back = returnFocusRef.current;
             (back?.isConnected ? back : anchorRef.current?.querySelector<HTMLElement>("button"))?.focus();
           }}
-          className={cn(
-            "w-auto max-w-[calc(100vw-2rem)] rounded-3xl border-cream-300 bg-paper p-5 font-apart shadow-apart-lg",
-            contentClassName,
-          )}
+          className={cn(PICKER_PANEL_CLASS, contentClassName)}
         >
           {desktop}
         </PopoverContent>
@@ -121,6 +141,16 @@ export function ResponsivePicker({
   );
 }
 
+/** La parte del panel de escritorio que scrollea cuando no entra todo. */
+export function PickerBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      className={cn("scroll-cue min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-5 squat:p-4", className)}
+      {...props}
+    />
+  );
+}
+
 /** Campo-botón de los buscadores: etiqueta chica arriba, valor abajo. */
 export function FieldButton({
   label,
@@ -155,7 +185,8 @@ export function FieldButton({
       )}
       {...rest}
     >
-      {icon ? <span className="shrink-0 text-forest-600">{icon}</span> : null}
+      {/* 1024–1279 px: sin el ícono, para que "Agregá fecha" entre entero. */}
+      {icon ? <span className="shrink-0 text-forest-600 lg:max-xl:hidden">{icon}</span> : null}
       <span className="min-w-0">
         <span className="block text-[0.6875rem] font-bold uppercase tracking-[0.14em] text-forest-600">{label}</span>
         <span

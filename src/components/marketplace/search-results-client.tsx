@@ -32,6 +32,7 @@ import { createHoverStore } from "./search/hover-store";
 import { rememberLastSearch } from "./search/last-search";
 import { MAP_ENABLED } from "./search/map-config";
 import { MobileMapSheet } from "./search/mobile-map-sheet";
+import { PickerScrim } from "./search/picker-scrim";
 import { SearchToolbar } from "./search/search-toolbar";
 import { useMediaQuery } from "./search/stepper";
 
@@ -186,6 +187,7 @@ export function SearchResultsClient({ catalog, whatsappNumber }: SearchResultsCl
         editorOpen={editorOpen}
         onEditorOpenChange={setEditorOpen}
       />
+      <PickerScrim open={editorOpen} />
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className={cn(showDesktopMap && "lg:grid lg:grid-cols-[minmax(0,58fr)_minmax(0,42fr)] lg:gap-8")}>

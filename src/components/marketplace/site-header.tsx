@@ -43,6 +43,8 @@ export function SiteHeader({ contact = EMPTY_SHELL_CONTACT }: { contact?: ShellC
         scrolled
           ? "border-cream-300 bg-cream/90 backdrop-blur-md supports-[backdrop-filter]:bg-cream/80"
           : "border-transparent bg-cream",
+        // Con el buscador abierto (PickerScrim) va opaco: el velo pasa por debajo.
+        "md:[html:has([data-picker-scrim=open])_&]:bg-cream",
       )}
     >
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-2 px-4 sm:px-6 lg:h-[72px] lg:gap-6 lg:px-8">

@@ -621,7 +621,8 @@ export function CheckoutForm({
         </form>
 
         <aside aria-label="Resumen de tu estadía" className="hidden lg:block">
-          <div className="sticky top-24 rounded-3xl bg-paper p-6 shadow-apart-lg ring-1 ring-cream-300">
+          {/* Sticky: nunca más alto que la ventana (en una notebook, la seña quedaba abajo del borde). */}
+          <div className="scroll-cue sticky top-24 max-h-[calc(100dvh-7rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-3xl bg-paper p-6 shadow-apart-lg ring-1 ring-cream-300 short:top-[84px] short:max-h-[calc(100dvh-6rem)] short:p-5">
             <CheckoutSummary data={summary} />
           </div>
         </aside>

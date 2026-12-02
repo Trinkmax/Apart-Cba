@@ -187,7 +187,7 @@ export default async function UnitPage({ params }: { params: Params }) {
             />
           </div>
           <aside className="hidden lg:block" aria-label="Reserva">
-            <div className="sticky top-24">
+            <div className="sticky top-24 short:top-[84px]">
               <UnitBookingWidget />
             </div>
           </aside>

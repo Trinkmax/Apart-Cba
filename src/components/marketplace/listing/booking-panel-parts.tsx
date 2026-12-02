@@ -21,7 +21,7 @@ export function PriceHeadline({ className, compact = false }: { className?: stri
           <span
             className={cn(
               "font-extrabold tracking-[-0.02em] text-forest-700 tabular-nums",
-              compact ? "text-lg" : "text-[1.75rem] leading-none",
+              compact ? "text-lg" : "text-[1.75rem] leading-none short:text-[1.5rem]",
             )}
           >
             {formatCurrency(hp.amount, listing.marketplace_currency)}
@@ -34,16 +34,20 @@ export function PriceHeadline({ className, compact = false }: { className?: stri
         </p>
       )}
       {!compact && view === "noche" && min > 1 ? (
-        <p className="mt-1.5 text-[0.8125rem] text-ink-500">Estadía mínima: {nightsLabel(min)}</p>
+        <p className="mt-1.5 text-[0.8125rem] text-ink-500 short:mt-1">Estadía mínima: {nightsLabel(min)}</p>
       ) : null}
       {!compact && view === "mes" ? (
-        <p className="mt-1.5 text-[0.8125rem] text-ink-500">Estadías de 28 noches o más, por mes.</p>
+        // Notebook: no entra al lado del selector y abajo ya se explica cómo se consultan.
+        <p className="mt-1.5 text-[0.8125rem] text-ink-500 short:hidden">Estadías de 28 noches o más, por mes.</p>
       ) : null}
     </div>
   );
 }
 
-const VIEW_LABELS: Record<StayView, string> = { noche: "Por noches", mes: "Por mes" };
+const VIEW_LABELS: Record<StayView, { full: string; short: string }> = {
+  noche: { full: "Por noches", short: "Noches" },
+  mes: { full: "Por mes", short: "Mes" },
+};
 
 /** "Por noches | Por mes" (sólo si la unidad ofrece las dos). */
 export function ViewToggle({ className }: { className?: string }) {
@@ -53,7 +57,12 @@ export function ViewToggle({ className }: { className?: string }) {
     <div
       role="radiogroup"
       aria-label="Tipo de estadía"
-      className={cn("grid grid-cols-2 gap-1 rounded-full bg-cream-200 p-1 ring-1 ring-inset ring-cream-300", className)}
+      className={cn(
+        "grid grid-cols-2 gap-1 rounded-full bg-cream-200 p-1 ring-1 ring-inset ring-cream-300",
+        // Notebook: al lado del precio y con el rótulo corto.
+        "short:shrink-0 short:gap-0 short:p-0.5",
+        className,
+      )}
     >
       {views.map((v) => {
         const active = v === view;
@@ -65,12 +74,13 @@ export function ViewToggle({ className }: { className?: string }) {
             aria-checked={active}
             onClick={() => setView(v)}
             className={cn(
-              "min-h-11 rounded-full px-3 text-sm font-bold transition-[background-color,color,box-shadow] duration-200",
+              "min-h-11 rounded-full px-3 text-sm font-bold transition-[background-color,color,box-shadow] duration-200 short:min-h-9",
               "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-forest-500/40",
               active ? "bg-paper text-forest-700 shadow-apart-sm" : "text-ink-500 hover:text-forest-700",
             )}
           >
-            {VIEW_LABELS[v]}
+            <span className="short:hidden">{VIEW_LABELS[v].full}</span>
+            <span className="hidden short:inline">{VIEW_LABELS[v].short}</span>
           </button>
         );
       })}
@@ -82,7 +92,7 @@ export function ViewToggle({ className }: { className?: string }) {
 export function MonthsStepper({ className }: { className?: string }) {
   const { months, setMonths } = useListingStay();
   const btn =
-    "flex size-11 items-center justify-center rounded-full border border-forest-700/25 bg-paper text-forest-700 transition-colors hover:border-forest-700/50 hover:bg-leaf-100 disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-forest-500/40";
+    "flex size-11 items-center justify-center rounded-full border border-forest-700/25 bg-paper text-forest-700 transition-colors hover:border-forest-700/50 hover:bg-leaf-100 disabled:pointer-events-none disabled:opacity-35 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-forest-500/40 lg:squat:size-9";
   return (
     <div className={cn("flex items-center justify-between gap-3", className)} role="group" aria-label="Cuántos meses">
       <div>
@@ -117,7 +127,7 @@ export function DateCells({ className }: { className?: string }) {
   const { view, checkIn, checkOut } = useListingStay();
   const mes = view === "mes";
   const cell = (label: string, iso: string, placeholder: string) => (
-    <span className="block min-w-0 px-4 py-2.5 text-left">
+    <span className="block min-w-0 px-4 py-2.5 text-left short:py-2">
       <span className="block text-[0.6875rem] font-bold uppercase tracking-[0.14em] text-forest-600">{label}</span>
       {/* ink-500 en el "Elegir" vacío: ink-400 sobre papel daba 3,5:1. */}
       <span className={cn("mt-0.5 block truncate text-[0.9375rem] font-semibold", iso ? "text-ink-900" : "text-ink-500")}>

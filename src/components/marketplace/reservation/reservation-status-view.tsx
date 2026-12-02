@@ -121,10 +121,11 @@ export function ReservationStatusView({
         <div className="min-w-0 space-y-5">
           <StageMain view={view} token={token} now={now} todayIso={todayIso} />
         </div>
-        {/* Tablet: el resumen en dos columnas (en una sola quedaba media tarjeta vacía). */}
+        {/* Tablet: el resumen en dos columnas (en una sola quedaba media tarjeta vacía).
+            Notebook: baja con la página; pegado arriba, las últimas tarjetas quedaban fuera de la pantalla. */}
         <aside
           aria-label="Resumen de tu reserva"
-          className="space-y-4 sm:max-lg:grid sm:max-lg:grid-cols-2 sm:max-lg:items-start sm:max-lg:gap-4 sm:max-lg:space-y-0 lg:sticky lg:top-24 lg:self-start"
+          className="space-y-4 sm:max-lg:grid sm:max-lg:grid-cols-2 sm:max-lg:items-start sm:max-lg:gap-4 sm:max-lg:space-y-0 lg:sticky lg:top-24 lg:self-start short:static"
         >
           <StaySummaryCard view={view} />
           <MoneyCard view={view} />

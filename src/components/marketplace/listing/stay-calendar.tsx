@@ -23,9 +23,26 @@ const CALENDAR_CLASSES = {
   struck: "[&>button]:line-through [&>button]:decoration-ink-400/70 [&>button]:text-ink-300",
 };
 
-/** Un mes (hoja de mobile): celdas de 44 px para el dedo. Dos meses (escritorio): 40 px. */
-function cellSize(months: number): string {
-  return months === 1 ? "[--cell-size:--spacing(11)]" : "[--cell-size:--spacing(10)]";
+/**
+ * Por mes se toca sólo la llegada: la banda muestra hasta dónde llegan los meses
+ * pedidos (y qué noches ocupadas caen adentro). La punta va en contorno porque
+ * sale de la cuenta, no se eligió.
+ */
+const STAY_BAND = {
+  stay_start: "rounded-l-md bg-accent",
+  stay_middle: "bg-accent",
+  stay_end:
+    "rounded-r-md bg-accent [&>button]:bg-paper [&>button]:font-bold [&>button]:text-forest-700 [&>button]:ring-2 [&>button]:ring-inset [&>button]:ring-forest-700",
+};
+
+/**
+ * Un mes (hoja de mobile): celdas de 44 px para el dedo. Dos meses (panel de
+ * escritorio, al costado de la tarjeta): 40 px, y 36 donde no hay tanto lugar:
+ * ventanas de 1024 a 1119 px de ancho o muy bajas.
+ */
+function density(months: number): string {
+  if (months === 1) return "[--cell-size:--spacing(11)]";
+  return "[--cell-size:--spacing(10)] lg:max-[1119px]:[--cell-size:--spacing(9)] squat:[--cell-size:--spacing(9)] squat:[&_.rdp-week]:mt-1";
 }
 
 /**
@@ -82,7 +99,7 @@ export function StayRangeCalendar({
       ]}
       modifiers={{ struck: (date: Date) => isCalendarDayStruck(dateToIso(date), state) }}
       modifiersClassNames={CALENDAR_CLASSES}
-      className={cn("mx-auto bg-transparent p-2", cellSize(numberOfMonths), className)}
+      className={cn("mx-auto bg-transparent p-2", density(numberOfMonths), className)}
     />
   );
 }
@@ -97,10 +114,11 @@ export function StayStartCalendar({
   onPick?: () => void;
   className?: string;
 }) {
-  const { checkIn, blocked, today, maxIso, setMonthStart } = useListingStay();
+  const { checkIn, checkOut, blocked, today, maxIso, setMonthStart } = useListingStay();
   const todayDate = useMemo(() => isoToDate(today), [today]);
   const maxDate = useMemo(() => isoToDate(maxIso), [maxIso]);
   const selected = checkIn ? isoToDate(checkIn) : undefined;
+  const end = checkIn && checkOut > checkIn ? isoToDate(checkOut) : undefined;
 
   return (
     <Calendar
@@ -118,9 +136,14 @@ export function StayStartCalendar({
       startMonth={todayDate}
       endMonth={maxDate}
       disabled={[{ before: todayDate }, { after: maxDate }, (date: Date) => blocked.has(dateToIso(date))]}
-      modifiers={{ struck: (date: Date) => blocked.has(dateToIso(date)) }}
-      modifiersClassNames={CALENDAR_CLASSES}
-      className={cn("mx-auto bg-transparent p-2", cellSize(numberOfMonths), className)}
+      modifiers={{
+        struck: (date: Date) => blocked.has(dateToIso(date)),
+        ...(selected && end
+          ? { stay_start: selected, stay_middle: { after: selected, before: end }, stay_end: end }
+          : null),
+      }}
+      modifiersClassNames={{ ...CALENDAR_CLASSES, ...STAY_BAND }}
+      className={cn("mx-auto bg-transparent p-2", density(numberOfMonths), className)}
     />
   );
 }

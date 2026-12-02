@@ -30,6 +30,8 @@ function ApartDayButton(props: React.ComponentProps<typeof DayButton>) {
 export function apartCalendarClassNames(stacked: boolean) {
   return {
     months: stacked ? "relative flex flex-col gap-8" : "relative flex flex-col gap-8 md:flex-row",
+    month: "flex w-full flex-col gap-(--caption-gap)",
+    week: "mt-(--row-gap) flex w-full",
     month_caption: "flex h-(--cell-size) w-full items-center justify-center px-(--cell-size)",
     caption_label: "font-apart text-[0.9375rem] font-bold capitalize text-forest-700 select-none",
     weekday: "flex-1 select-none text-[0.75rem] font-semibold uppercase text-ink-500",
@@ -42,6 +44,28 @@ export function apartCalendarClassNames(stacked: boolean) {
     outside: "invisible",
   };
 }
+
+/**
+ * Densidad del calendario (lado del día, aire entre semanas y bajo el título).
+ * En la hoja del teléfono, 44 px para el dedo; en el panel, 40, y si la pantalla
+ * es muy baja se aprieta para que el mes entre entero. Quien lo usa puede pisar
+ * las variables con `className`.
+ */
+const SHEET_DENSITY = "[--cell-size:2.75rem] [--row-gap:0.5rem] [--caption-gap:1rem]";
+const PANEL_DENSITY =
+  "[--cell-size:2.5rem] [--row-gap:0.5rem] [--caption-gap:1rem] squat:[--cell-size:2.25rem] squat:[--row-gap:0.25rem] squat:[--caption-gap:0.5rem]";
+
+/**
+ * La estadía por meses sobre el calendario: se elige el día de llegada y la
+ * banda llega hasta donde terminan los meses pedidos. La punta va en contorno
+ * (y no llena, como la llegada) porque sale de la cuenta: no se tocó.
+ */
+const STAY_BAND = {
+  stay_start: "rounded-l-full bg-leaf-100",
+  stay_middle: "bg-leaf-100 [&>button]:text-forest-800 [&>button:hover]:bg-leaf-200",
+  stay_end:
+    "rounded-r-full bg-leaf-100 [&>button]:bg-paper [&>button]:font-bold [&>button]:text-forest-700 [&>button]:ring-2 [&>button]:ring-inset [&>button]:ring-forest-700",
+};
 
 function useCalendarBounds() {
   const today = useMemo(() => todayIsoAR(), []);
@@ -65,6 +89,7 @@ export function SearchRangeCalendar({
   onChange,
   months = 2,
   stacked = false,
+  fixedWeeks = false,
   className,
 }: {
   checkIn: string | null;
@@ -73,6 +98,12 @@ export function SearchRangeCalendar({
   onChange: (checkIn: string | null, checkOut: string | null, complete: boolean) => void;
   months?: number;
   stacked?: boolean;
+  /**
+   * Siempre seis semanas. Para los paneles que pueden abrir hacia arriba: se
+   * agarran de abajo, y sin esto un mes de seis semanas les corría las flechas
+   * de abajo del cursor.
+   */
+  fixedWeeks?: boolean;
   className?: string;
 }) {
   const { todayDate, maxDate } = useCalendarBounds();
@@ -110,9 +141,10 @@ export function SearchRangeCalendar({
       endMonth={maxDate}
       disabled={[{ before: todayDate }, { after: maxDate }]}
       showOutsideDays={false}
+      fixedWeeks={fixedWeeks}
       classNames={apartCalendarClassNames(stacked)}
       components={{ DayButton: ApartDayButton }}
-      className={cn("bg-transparent p-0 [--cell-size:2.75rem] md:[--cell-size:2.5rem]", className)}
+      className={cn("bg-transparent p-0", stacked ? SHEET_DENSITY : PANEL_DENSITY, className)}
     />
   );
 }
@@ -120,19 +152,26 @@ export function SearchRangeCalendar({
 /** Calendario de una fecha ("Desde", estadías por mes). */
 export function SearchSingleCalendar({
   value,
+  until = null,
   onChange,
   months = 1,
   stacked = false,
+  fixedWeeks = false,
   className,
 }: {
   value: string | null;
+  /** Hasta cuándo dura la estadía: pinta la banda desde la llegada. */
+  until?: string | null;
   onChange: (iso: string | null) => void;
   months?: number;
   stacked?: boolean;
+  /** Ver SearchRangeCalendar. */
+  fixedWeeks?: boolean;
   className?: string;
 }) {
   const { todayDate, maxDate } = useCalendarBounds();
   const selected = value ? isoToDate(value) : undefined;
+  const end = value && until && until > value ? isoToDate(until) : undefined;
   return (
     <Calendar
       mode="single"
@@ -146,9 +185,16 @@ export function SearchSingleCalendar({
       endMonth={maxDate}
       disabled={[{ before: todayDate }, { after: maxDate }]}
       showOutsideDays={false}
+      fixedWeeks={fixedWeeks}
+      modifiers={
+        selected && end
+          ? { stay_start: selected, stay_middle: { after: selected, before: end }, stay_end: end }
+          : undefined
+      }
+      modifiersClassNames={STAY_BAND}
       classNames={apartCalendarClassNames(stacked)}
       components={{ DayButton: ApartDayButton }}
-      className={cn("bg-transparent p-0 [--cell-size:2.75rem] md:[--cell-size:2.5rem]", className)}
+      className={cn("bg-transparent p-0", stacked ? SHEET_DENSITY : PANEL_DENSITY, className)}
     />
   );
 }

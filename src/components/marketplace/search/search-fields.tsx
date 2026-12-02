@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarDays, Users } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ApartButton } from "@/components/marketplace/brand/apart-button";
@@ -19,11 +19,19 @@ import {
 } from "@/lib/marketplace/catalog-filter";
 import { isMonthlyStay } from "@/lib/marketplace/stay";
 import { cn } from "@/lib/utils";
-import { FieldButton, ResponsivePicker } from "./responsive-picker";
-import { Stepper, useIsDesktop } from "./stepper";
+import { makeRoomFor } from "./make-room";
+import { FieldButton, PickerBody, ResponsivePicker } from "./responsive-picker";
+import { Stepper, usePickerPopover } from "./stepper";
 
 /** Cuántos meses se ven apilados en la hoja mobile (hoy + 12 meses). */
 const MOBILE_MONTHS = 13;
+
+/** Alto de cada panel de escritorio entero (seis semanas): para hacerle lugar antes de abrir. */
+const DATES_PANEL_HEIGHT = 474;
+const START_PANEL_HEIGHT = 404;
+
+/** Notebook de 600 px: las semanas se acercan 4 px y el panel entra entero debajo de los campos. */
+const TIGHT_CALENDAR = "[@media(max-height:640px)]:[--row-gap:0.25rem] [@media(max-height:640px)]:[--caption-gap:0.5rem]";
 
 function rangeStatus(checkIn: string | null, checkOut: string | null): string {
   const nights = rangeNights(checkIn, checkOut);
@@ -34,9 +42,9 @@ function rangeStatus(checkIn: string | null, checkOut: string | null): string {
 function MonthlyHint({ nights }: { nights: number }) {
   if (!isMonthlyStay(nights)) return null;
   return (
-    <p className="text-[0.8125rem] text-ink-600">
+    <span className="block text-[0.8125rem] leading-snug font-normal text-ink-600">
       Para 28 noches o más te mostramos estadías por mes: se consultan.
-    </p>
+    </span>
   );
 }
 
@@ -64,12 +72,18 @@ export function DatesField({
   className?: string;
   fieldClassName?: string;
 }) {
-  const isDesktop = useIsDesktop();
+  const isPopover = usePickerPopover();
+  const fieldsRef = useRef<HTMLDivElement>(null);
   const nights = rangeNights(checkIn, checkOut);
+
+  function openCalendar() {
+    if (open || !isPopover) onOpenChange(true);
+    else void makeRoomFor(fieldsRef.current, DATES_PANEL_HEIGHT).then(() => onOpenChange(true));
+  }
 
   function handleCalendar(ci: string | null, co: string | null, complete: boolean) {
     onChange(ci, co);
-    if (complete && isDesktop) {
+    if (complete && isPopover) {
       onOpenChange(false);
       onComplete?.();
     }
@@ -87,14 +101,14 @@ export function DatesField({
   );
 
   const trigger = (
-    <div className={cn("grid grid-cols-2", className)}>
+    <div ref={fieldsRef} className={cn("grid grid-cols-2", className)}>
       <FieldButton
         label="Llegada"
         value={checkIn ? shortDateLabel(checkIn, { weekday: true }) : null}
         placeholder="Agregá fecha"
         icon={<CalendarDays aria-hidden className="size-5" />}
         active={open && !checkIn}
-        onClick={() => onOpenChange(true)}
+        onClick={openCalendar}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={fieldClassName}
@@ -104,7 +118,7 @@ export function DatesField({
         value={checkOut ? shortDateLabel(checkOut, { weekday: true }) : null}
         placeholder="Agregá fecha"
         active={open && Boolean(checkIn)}
-        onClick={() => onOpenChange(true)}
+        onClick={openCalendar}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={fieldClassName}
@@ -120,19 +134,27 @@ export function DatesField({
       title="¿Cuándo venís?"
       description="Elegí la llegada y la salida."
       desktop={
-        <div className="w-[38rem] max-w-full">
-          <p aria-live="polite" className="mb-3 font-apart text-[0.9375rem] font-bold text-forest-700">
-            {rangeStatus(checkIn, checkOut)}
-          </p>
-          <SearchRangeCalendar checkIn={checkIn} checkOut={checkOut} onChange={handleCalendar} months={2} />
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-cream-300 pt-3">
+        <>
+          <PickerBody className="pb-2 short:pt-3 squat:pb-2">
+            <SearchRangeCalendar
+              checkIn={checkIn}
+              checkOut={checkOut}
+              onChange={handleCalendar}
+              months={2}
+              fixedWeeks
+              className={TIGHT_CALENDAR}
+            />
+          </PickerBody>
+          <div className="flex shrink-0 items-center gap-4 border-t border-cream-300 px-5 py-3 short:py-2">
+            <p aria-live="polite" className="min-w-0 flex-1 text-[0.9375rem] font-bold text-forest-700">
+              {isMonthlyStay(nights) ? <MonthlyHint nights={nights} /> : rangeStatus(checkIn, checkOut)}
+            </p>
             {clear}
-            <MonthlyHint nights={nights} />
             <ApartButton type="button" size="md" onClick={() => onOpenChange(false)}>
               Listo
             </ApartButton>
           </div>
-        </div>
+        </>
       }
       mobile={
         <SearchRangeCalendar
@@ -222,16 +244,18 @@ export function GuestsField({
 export function GuestsStepper({
   value,
   onChange,
+  hint = "Contá a todos, también a los chicos.",
   className,
 }: {
   value: number | null;
   onChange: (guests: number) => void;
+  hint?: string;
   className?: string;
 }) {
   return (
     <Stepper
       label="Huéspedes"
-      hint="Contá a todos, también a los chicos."
+      hint={hint}
       value={value ?? 1}
       onChange={onChange}
       min={1}
@@ -260,6 +284,14 @@ export function MonthStartField({
   onComplete?: () => void;
   className?: string;
 }) {
+  const isPopover = usePickerPopover();
+  const fieldRef = useRef<HTMLButtonElement>(null);
+
+  function openCalendar() {
+    if (open || !isPopover) onOpenChange(true);
+    else void makeRoomFor(fieldRef.current, START_PANEL_HEIGHT).then(() => onOpenChange(true));
+  }
+
   function pick(iso: string | null) {
     onChange(iso);
     if (iso) {
@@ -275,17 +307,22 @@ export function MonthStartField({
       description="Elegí el día de llegada."
       trigger={
         <FieldButton
+          ref={fieldRef}
           label="Desde"
           value={value ? shortDateLabel(value, { weekday: true }) : null}
           placeholder="Agregá fecha"
           icon={<CalendarDays aria-hidden className="size-5" />}
           active={open}
-          onClick={() => onOpenChange(true)}
+          onClick={openCalendar}
           aria-haspopup="dialog"
           className={className}
         />
       }
-      desktop={<SearchSingleCalendar value={value} onChange={pick} months={1} />}
+      desktop={
+        <PickerBody className="short:py-3">
+          <SearchSingleCalendar value={value} onChange={pick} months={1} fixedWeeks className={TIGHT_CALENDAR} />
+        </PickerBody>
+      }
       mobile={<SearchSingleCalendar value={value} onChange={pick} months={MOBILE_MONTHS} stacked className="mx-auto" />}
     />
   );
@@ -332,16 +369,19 @@ export function MonthsCountField({
 export function MonthsStepper({
   value,
   onChange,
+  hint = "El precio por mes se consulta con el equipo.",
   className,
 }: {
   value: number;
   onChange: (months: number) => void;
+  /** null = sin la aclaración del precio (donde ya está dicha al lado). */
+  hint?: string | null;
   className?: string;
 }) {
   return (
     <Stepper
       label="Cuántos meses"
-      hint="El precio por mes se consulta con el equipo."
+      hint={hint ?? undefined}
       value={value}
       onChange={onChange}
       min={1}

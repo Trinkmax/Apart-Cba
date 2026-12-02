@@ -16,6 +16,19 @@
  */
 @custom-variant dark (&:is(.dark *):not(:is(.light, .light *)));
 
+/*
+ * Pantallas bajas: ancho de escritorio y poco alto. No es un caso raro, es la
+ * notebook común: 1366×768 deja unos 600 px para la página y 1920×1080 al
+ * 125 %, unos 700 (el resto se lo llevan las pestañas, la dirección y la barra
+ * de tareas). Lo que es `sticky` o flota tiene que entrar ahí entero y con su
+ * botón a la vista: la página de atrás no lo corre.
+ *  - `short`: escritorio de menos de 780 px de alto.
+ *  - `squat`: menos de 560 px (zoom del navegador, teléfono apaisado).
+ * Van después de las de ancho, así que le ganan a `lg:` y `xl:`.
+ */
+@custom-variant short (@media (min-width: 1024px) and (max-height: 779.98px));
+@custom-variant squat (@media (max-height: 559.98px));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -311,6 +324,26 @@
     /* Evita "salto" del viewport cuando aparece teclado virtual */
     height: -webkit-fill-available;
   }
+  /* Con un panel modal abierto, Radix le pone `overflow: hidden` y un margen a
+     <body>, contando con que eso le saque la barra de scroll a la ventana. Acá no
+     se la saca: <html> tiene su propio overflow (arriba). Entonces <body> pasaba
+     a ser un contenedor de scroll aparte y las barras `sticky` se despegaban (con
+     la página bajada, el encabezado desaparecía al abrir Filtros), y el margen
+     corría todo hacia la izquierda. Se anulan los dos: con el mouse, que la página
+     de atrás no se mueva ya lo asegura Radix, que frena la rueda. */
+  html > body[data-scroll-locked] {
+    overflow: clip visible !important;
+    margin-right: 0 !important;
+  }
+  /* Con el dedo no alcanzaba (arrastrar sobre el fondo corría la página): se traba
+     la ventana. Sólo en pantallas táctiles, donde la barra de scroll no ocupa
+     lugar; en Safari de escritorio, sacarla cambia el ancho que miran los
+     breakpoints y la página se reacomodaba. */
+  @media (pointer: coarse) {
+    html:has(> body[data-scroll-locked]) {
+      overflow: hidden;
+    }
+  }
   body {
     min-height: 100svh;
     min-width: 320px;
@@ -566,6 +599,19 @@
   overscroll-behavior-x: contain;
 }
 .scroll-snap-x > * { scroll-snap-align: start; }
+
+/* Panel que scrollea adentro: una sombra suave marca el borde por donde sigue
+   (en Mac la barra de scroll no se ve hasta que se usa). Sin JS: dos tapas que
+   viajan con el contenido (`local`) esconden la sombra (`scroll`) en cada punta,
+   así que si todo entra no se ve nada. Va sobre papel; para otro fondo, `--cue`. */
+.scroll-cue {
+  background:
+    linear-gradient(var(--cue, var(--color-paper)) 30%, transparent) center top / 100% 2.5rem no-repeat local,
+    linear-gradient(transparent, var(--cue, var(--color-paper)) 70%) center bottom / 100% 2.5rem no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgb(6 32 27 / 0.18), transparent) center top / 100% 0.75rem no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgb(6 32 27 / 0.18), transparent) center bottom / 100% 0.75rem no-repeat scroll,
+    var(--cue, var(--color-paper));
+}
 
 /* Hide scrollbar utility (para nav chips de filtros, tabs, etc.) */
 .no-scrollbar::-webkit-scrollbar { display: none; }
