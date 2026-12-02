@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -22,6 +23,7 @@ import {
   LogOut,
   Ban,
   Plus,
+  Sparkles,
   StickyNote,
   Pencil as PencilIcon,
   UserPlus,
@@ -67,6 +69,11 @@ import type {
   CashAccount,
 } from "@/lib/types/database";
 import { cn } from "@/lib/utils";
+
+// Se baja recién al abrirla: el calendario no la necesita para pintarse.
+const CleaningBriefDialog = dynamic(() =>
+  import("@/components/cleaning/cleaning-brief-dialog").then((m) => m.CleaningBriefDialog),
+);
 
 type AccountLite = Pick<CashAccount, "id" | "name" | "currency" | "type">;
 
@@ -144,6 +151,7 @@ export function PmsBookingPopoverContent({
   const [readinessOpen, setReadinessOpen] = useState(false);
   const [readiness, setReadiness] = useState<UnitReadiness | null>(null);
   const [markingBlock, startMarkBlock] = useTransition();
+  const [briefOpen, setBriefOpen] = useState(false);
   const router = useRouter();
 
   // Booking.com exporta las reservas y los cierres manuales del extranet con la
@@ -622,6 +630,16 @@ export function PmsBookingPopoverContent({
             <ExternalLink size={12} /> Ver completo
           </Button>
         </Link>
+        {canEditBooking && booking.status !== "cancelada" && booking.status !== "no_show" && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => setBriefOpen(true)}
+          >
+            <Sparkles size={12} /> Nota para limpieza
+          </Button>
+        )}
         {canEditBooking && booking.status !== "cancelada" && booking.status !== "check_out" && (
           <Button
             size="sm"
@@ -643,6 +661,13 @@ export function PmsBookingPopoverContent({
       isPending={pending}
       onConfirm={performCheckIn}
     />
+    {briefOpen && (
+      <CleaningBriefDialog
+        target={{ bookingId: booking.id }}
+        open={briefOpen}
+        onOpenChange={setBriefOpen}
+      />
+    )}
     </>
   );
 }

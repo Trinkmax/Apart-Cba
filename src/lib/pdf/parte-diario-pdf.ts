@@ -1,6 +1,8 @@
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
+import autoTable, { type RowInput } from "jspdf-autotable";
+import { arrivalEnd, keysSummary, prepText } from "@/lib/cleaning/brief";
 import { drawOrgBrandHeader, type OrgBranding } from "@/lib/pdf/org-header";
+import { pdfSafe } from "@/lib/pdf/text";
 import type {
   ParteDiarioBookingRow,
   ParteDiarioCleaningRow,
@@ -179,7 +181,7 @@ function tableAfterSection(
   doc: jsPDF,
   startY: number,
   head: string[][],
-  body: (string | number)[][],
+  body: RowInput[],
   color: [number, number, number],
   columnStyles?: Record<number, { halign?: "left" | "right" | "center"; cellWidth?: number }>,
 ): number {
@@ -246,28 +248,81 @@ function renderBookingsSection(
   );
 }
 
+/**
+ * La nota para limpieza en un renglón. Sin teléfonos (el PDF se reenvía) y sin
+ * emojis: las fuentes de jsPDF los imprimen como basura.
+ */
+function cleaningBriefLine(row: ParteDiarioCleaningRow, reportDate: string): string {
+  const brief = row.brief;
+  if (!brief || row.status === "completada") return "";
+  // «Hoy» es el día del parte, que se manda la noche anterior.
+  const arrival = brief.stays.arriving ? arrivalEnd(brief.stays, reportDate)?.title : null;
+  const keys = brief.keys
+    ? keysSummary(brief.keys, {
+        to: "oficina",
+        cleanerName: row.assigned_to_name?.split(" ")[0] ?? null,
+      })
+    : null;
+  return pdfSafe(
+    [
+      prepText(brief),
+      arrival,
+      keys,
+      brief.note?.replace(/\s*\n\s*/g, " / ") ?? null,
+    ]
+      .filter(Boolean)
+      .join("  ·  ")
+      .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}]/gu, "")
+      .trim(),
+  );
+}
+
 function renderSuciosSection(
   doc: jsPDF,
   y: number,
   rows: ParteDiarioCleaningRow[],
+  reportDate: string,
 ): number {
   const color = SECTION_RGB.sucios;
   y = ensureSpace(doc, y, 24);
   y = drawSectionHeader(doc, y, "SUCIOS", "Unidades a limpiar", color, rows.length);
   if (rows.length === 0) return drawEmptyState(doc, y, "Sin unidades a limpiar mañana.");
 
-  return tableAfterSection(
-    doc,
-    y,
-    [["Unidad", "Asignado", "Estado", "CH-out"]],
-    rows.map((r) => [
+  const body: RowInput[] = rows.flatMap((r, i) => {
+    // El rayado va por unidad, no por renglón: la nota es parte de la misma fila.
+    const fillColor: [number, number, number] = i % 2 === 1 ? ROW_STRIPE : [255, 255, 255];
+    const cells = [
       `${r.unit_code}  ${r.unit_name}`,
       r.assigned_to_name ?? (r.task_id ? "— Sin asignar" : "Crear tarea"),
       r.status
         ? `${CLEANING_STATUS_LABEL[r.status]}${r.overdue ? " (atrasada)" : ""}`
         : "Pendiente de creación",
       r.check_out_time ? r.check_out_time.slice(0, 5) : "—",
-    ]),
+    ].map((content) => ({ content, styles: { fillColor } }));
+    const line = cleaningBriefLine(r, reportDate);
+    if (!line) return [cells];
+    return [
+      cells,
+      [
+        {
+          content: line,
+          colSpan: 4,
+          styles: {
+            fillColor,
+            fontSize: 9,
+            halign: "left" as const,
+            cellPadding: { top: 0, bottom: 3, left: 2.5, right: 2.5 },
+          },
+        },
+      ],
+    ];
+  });
+
+  return tableAfterSection(
+    doc,
+    y,
+    [["Unidad", "Asignado", "Estado", "CH-out"]],
+    body,
     color,
     {
       0: { cellWidth: 56 },
@@ -391,7 +446,7 @@ export async function generateParteDiarioPDFDoc(
     "Sin check-outs hoy. Día tranquilo.",
     "check_out_time",
   );
-  y = renderSuciosSection(doc, y, snapshot.sucios);
+  y = renderSuciosSection(doc, y, snapshot.sucios, snapshot.date);
   y = renderTareasSection(doc, y, snapshot.tareas_pendientes);
   renderMaintenanceSection(
     doc,

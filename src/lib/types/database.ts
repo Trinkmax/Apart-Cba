@@ -3,6 +3,8 @@
  * Mantener en sync con supabase/migrations/.
  */
 
+import type { BriefReceipt, CleaningBrief } from "@/lib/cleaning/brief";
+
 // ─── Enums ──────────────────────────────────────────────────────────────────
 export type UserRole = "admin" | "recepcion" | "mantenimiento" | "limpieza" | "owner_view";
 
@@ -655,10 +657,31 @@ export interface CleaningTask {
   verified_at: string | null;
   verified_by: string | null;
   notes: string | null;
+  // La nota para limpieza (migración 086). Cómo se lee: src/lib/cleaning/brief.ts
+  /** Para cuántas personas dejarlo listo. `null` = lo que diga la reserva que entra. */
+  prep_guests: number | null;
+  keys_pickup: CleaningKeysPickup | null;
+  keys_pickup_detail: string | null;
+  /** Dónde deja las llaves quien limpia al terminar. */
+  keys_dropoff: string | null;
+  /** De qué reserva se comparte el contacto. */
+  contact_booking_id: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+  brief_updated_at: string | null;
+  brief_updated_by: string | null;
+  brief_seen_at: string | null;
+  brief_seen_by: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/**
+ * Cómo se hace de las llaves quien limpia: `recibe` se las da el huésped, `dejan`
+ * quedan en un lugar, `coordinamos` le avisa la administración.
+ */
+export type CleaningKeysPickup = "recibe" | "dejan" | "coordinamos";
 
 // ─── Consejos del depto (mini-feed colaborativo) ───────────────────────────
 export type UnitTipCategory =
@@ -1850,6 +1873,9 @@ export interface ParteDiarioCleaningRow {
   check_out_time: string | null;
   /** Quedó de un día anterior sin hacer y la unidad sigue sucia: se arrastra al parte. Ausente en snapshots viejos. */
   overdue?: boolean;
+  /** La nota para limpieza, resuelta. Sin teléfonos en el parte de la organización. Ausente en snapshots viejos. */
+  brief?: CleaningBrief;
+  brief_receipt?: BriefReceipt["state"];
 }
 
 export interface ParteDiarioMaintenanceRow {
@@ -1920,6 +1946,8 @@ export interface MobileParteDiarioPayload {
   date: string;
   date_label: string;
   greeting_name: string;
+  /** Hoy en la zona de la organización: para «entra mañana». */
+  today: string;
   cleanings: ParteDiarioCleaningRow[];
   maintenance: ParteDiarioMaintenanceRow[];
   tareas: ParteDiarioConciergeRow[];

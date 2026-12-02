@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Pencil,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -23,7 +24,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { CLEANING_STATUS_META } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
@@ -33,20 +33,22 @@ import {
   listCleaningEvents,
   updateCleaningChecklist,
   updateCleaningTask,
+  type CleaningTaskWithStays,
 } from "@/lib/actions/cleaning";
+import { buildBrief, contactProblem, hasWrittenBrief, type BriefVoice } from "@/lib/cleaning/brief";
 import { cn } from "@/lib/utils";
 import { EventTimeline } from "@/components/shared/event-timeline";
+import { BriefReceiptLine, CleaningBriefView } from "@/components/cleaning/cleaning-brief-view";
+import { CleaningBriefDialog } from "@/components/cleaning/cleaning-brief-dialog";
 import { UnitAccessInfo } from "@/components/units/unit-access-info";
 import { UnitTipsInline } from "@/components/unit-tips/unit-tips-inline";
 import type {
   CleaningEvent,
   CleaningStatus,
-  CleaningTask,
-  UnitRef,
   UserRole,
 } from "@/lib/types/database";
 
-type CT = CleaningTask & { unit: UnitRef };
+type CT = CleaningTaskWithStays;
 type ChecklistItem = { item: string; done: boolean; note?: string };
 type CleaningEventWithActor = CleaningEvent & {
   actor: { full_name: string | null } | null;
@@ -69,6 +71,11 @@ interface Props {
   /** Necesarios para mostrar el feed de Consejos del depto embebido. */
   currentUserId?: string;
   currentUserRole?: UserRole;
+  /** Día local de la limpieza y hoy, en la zona de la organización. */
+  date: string;
+  today: string;
+  voice: BriefVoice;
+  canEditBrief: boolean;
 }
 
 export function CleaningDetailDialog({
@@ -79,6 +86,10 @@ export function CleaningDetailDialog({
   onDeleted,
   currentUserId,
   currentUserRole,
+  date,
+  today,
+  voice,
+  canEditBrief,
 }: Props) {
   const [isPending, startTransition] = useTransition();
   // Inicialización derivada del prop `task` con el patrón "previous value" —
@@ -88,13 +99,13 @@ export function CleaningDetailDialog({
   const [checklist, setChecklist] = useState<ChecklistItem[]>(
     () => (task?.checklist as ChecklistItem[]) ?? []
   );
-  const [notes, setNotes] = useState(task?.notes ?? "");
+  const [briefOpen, setBriefOpen] = useState(false);
   const [cost, setCost] = useState<string>(task?.cost?.toString() ?? "");
   const [events, setEvents] = useState<CleaningEventWithActor[] | null>(null);
   if (task && task.id !== prevTaskId) {
     setPrevTaskId(task.id);
     setChecklist((task.checklist as ChecklistItem[]) ?? []);
-    setNotes(task.notes ?? "");
+    setBriefOpen(false);
     setCost(task.cost?.toString() ?? "");
     setConfirmDelete(false);
     setEvents(null);
@@ -149,15 +160,15 @@ export function CleaningDetailDialog({
     });
   }
 
-  function saveDetails() {
+  function saveCost() {
+    const next = cost === "" ? null : Number(cost);
+    // Salir del campo sin tocarlo no es un cambio.
+    if (next === (task!.cost === null ? null : Number(task!.cost))) return;
     startTransition(async () => {
       try {
-        const updated = await updateCleaningTask(task!.id, {
-          notes,
-          cost: cost === "" ? null : Number(cost),
-        });
-        onUpdated?.({ ...task!, notes: updated.notes, cost: updated.cost });
-        toast.success("Cambios guardados");
+        const updated = await updateCleaningTask(task!.id, { cost: next });
+        onUpdated?.({ ...task!, cost: updated.cost });
+        toast.success("Costo guardado");
       } catch (e) {
         toast.error("Error", { description: (e as Error).message });
       }
@@ -178,7 +189,7 @@ export function CleaningDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl overflow-y-auto overflow-x-hidden p-0 sm:p-0 gap-0">
+      <DialogContent className="sm:max-w-xl overflow-y-auto overflow-x-hidden p-0 sm:p-0 !pb-0 gap-0">
         <div className="h-1.5 w-full" style={{ backgroundColor: meta.color }} aria-hidden />
         <DialogHeader className="pl-6 pr-12 pt-5 pb-3">
           <div className="flex items-start gap-3">
@@ -215,6 +226,38 @@ export function CleaningDetailDialog({
         <Separator />
 
         <div className="px-6 py-5 space-y-5">
+          <section aria-label="Nota para limpieza" className="space-y-3">
+            <CleaningBriefView
+              brief={buildBrief(task, task.stays)}
+              date={date}
+              today={today}
+              voice={voice}
+            />
+            {canEditBrief && (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="min-w-0 space-y-0.5">
+                  <BriefReceiptLine
+                    task={task}
+                    cleanerName={voice.to === "oficina" ? voice.cleanerName : null}
+                  />
+                  {contactProblem(task, task.stays) && (
+                    <p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                      {contactProblem(task, task.stays)}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant={hasWrittenBrief(task) ? "outline" : "default"}
+                  onClick={() => setBriefOpen(true)}
+                >
+                  <Pencil aria-hidden />
+                  {hasWrittenBrief(task) ? "Editar la nota" : "Dejar una nota"}
+                </Button>
+              </div>
+            )}
+          </section>
+
           <UnitAccessInfo unit={task.unit} />
 
           {/* Status pills */}
@@ -293,33 +336,23 @@ export function CleaningDetailDialog({
             </div>
           )}
 
-          {/* Notes & cost */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                Costo
-              </Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={cost}
-                onChange={(e) => setCost(e.target.value)}
-                onBlur={saveDetails}
-                placeholder="—"
-              />
-            </div>
-            <div className="space-y-1.5 col-span-2 sm:col-span-1">
-              <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                Notas
-              </Label>
-              <Textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                onBlur={saveDetails}
-              />
-            </div>
+          <div className="max-w-40 space-y-1.5">
+            <Label
+              htmlFor="cleaning-cost"
+              className="text-[11px] uppercase tracking-wider text-muted-foreground"
+            >
+              Costo
+            </Label>
+            <Input
+              id="cleaning-cost"
+              type="number"
+              min={0}
+              step="0.01"
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
+              onBlur={saveCost}
+              placeholder="—"
+            />
           </div>
 
           {currentUserId && currentUserRole && (
@@ -344,9 +377,8 @@ export function CleaningDetailDialog({
           />
         </div>
 
-        <Separator />
-
-        <DialogFooter className="mx-0 mb-0 px-6 sm:px-6 py-4 sm:py-4 sm:justify-between">
+        {/* Con fondo: el pie queda fijo y sin él se leía encima del checklist. */}
+        <DialogFooter className="mx-0 mb-0 px-6 sm:px-6 py-4 sm:py-4 sm:justify-between sm:border-t sm:bg-background">
           {confirmDelete ? (
             <div className="flex items-center gap-2">
               <span className="text-xs text-destructive font-medium">¿Eliminar tarea?</span>
@@ -372,6 +404,15 @@ export function CleaningDetailDialog({
             Cerrar
           </Button>
         </DialogFooter>
+
+        {canEditBrief && (
+          <CleaningBriefDialog
+            target={{ taskId: task.id }}
+            open={briefOpen}
+            onOpenChange={setBriefOpen}
+            onSaved={(saved) => onUpdated?.(saved.task)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -415,6 +456,10 @@ function CleaningEventDescription({ event }: { event: CleaningEventWithActor }) 
       return <span className="text-muted-foreground">actualizó el costo</span>;
     case "updated":
     default:
-      return <span className="text-muted-foreground">editó la tarea</span>;
+      return (
+        <span className="text-muted-foreground">
+          {event.metadata?.source === "brief" ? "cambió la nota para limpieza" : "editó la tarea"}
+        </span>
+      );
   }
 }

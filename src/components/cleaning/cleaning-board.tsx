@@ -2,23 +2,26 @@
 
 import { useRouter } from "next/navigation";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { differenceInCalendarDays } from "date-fns";
-import { BadgeCheck, Building2, Calendar, CheckCircle2, Clock, Plus, Sparkles, TriangleAlert, X } from "lucide-react";
+import { BadgeCheck, Building2, Calendar, CheckCheck, CheckCircle2, Clock, Plus, Sparkles, TriangleAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CLEANING_STATUS_META } from "@/lib/constants";
 import { isAdminLevel } from "@/lib/permissions";
 import { formatDayRelative } from "@/lib/format";
-import { changeCleaningStatus } from "@/lib/actions/cleaning";
+import { changeCleaningStatus, type CleaningTaskWithStays } from "@/lib/actions/cleaning";
+import { NO_STAYS, briefReceipt, buildBrief, type BriefVoice } from "@/lib/cleaning/brief";
+import { ymdInTz } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { CleaningStatus, CleaningTask, UnitRef, UserRole } from "@/lib/types/database";
 import { KanbanBoard, type KanbanColumn } from "@/components/kanban/kanban-board";
 import { useRealtimeRows } from "@/hooks/use-realtime-rows";
+import { CleaningBriefSummary } from "./cleaning-brief-view";
 import { CleaningDetailDialog } from "./cleaning-detail-dialog";
 import { CleaningFormDialog } from "./cleaning-form-dialog";
 
-type CT = CleaningTask & { unit: UnitRef };
+type CT = CleaningTaskWithStays;
 
 const COLUMNS: KanbanColumn<CleaningStatus>[] = [
   { key: "pendiente", label: CLEANING_STATUS_META.pendiente.label, color: CLEANING_STATUS_META.pendiente.color, icon: Clock, emptyText: "Sin tareas pendientes" },
@@ -34,7 +37,15 @@ interface Props {
   units: UnitRef[];
   currentUserId: string;
   currentUserRole: UserRole;
+  timezone: string;
+  /** Nombre de pila de cada persona del equipo, por id. Vacío para quien no administra. */
+  memberNames: Record<string, string>;
 }
+
+// Afuera del componente: una referencia nueva por render re-sincronizaría el tablero.
+const cardStatus = (t: CT) => t.status as CleaningStatus;
+// Con las estadías: cambian sin que cambie la fila (se movió la reserva que entra).
+const cardVersion = (t: CT) => `${t.updated_at}${JSON.stringify(t.stays)}`;
 
 export function CleaningBoard({
   organizationId,
@@ -42,6 +53,8 @@ export function CleaningBoard({
   units,
   currentUserId,
   currentUserRole,
+  timezone,
+  memberNames,
 }: Props) {
   const router = useRouter();
   const [tasks, setTasks] = useState<CT[]>(initialTasks);
@@ -72,9 +85,26 @@ export function CleaningBoard({
     return m;
   }, [units]);
 
+  // Una fila que llega por el canal no trae quién sale ni quién entra: se vuelve a
+  // pedir al servidor, una sola vez por ráfaga.
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    refreshTimer.current ??= setTimeout(() => {
+      refreshTimer.current = null;
+      router.refresh();
+    }, 1_500);
+  }, [router]);
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    },
+    []
+  );
+
   const enrich = useCallback(
     (row: CleaningTask): CT => ({
       ...row,
+      stays: NO_STAYS,
       unit: unitsById.get(row.unit_id) ?? {
         id: row.unit_id,
         code: "",
@@ -94,8 +124,9 @@ export function CleaningBoard({
     (row: CleaningTask) => {
       if (restrictToUserId && row.assigned_to !== restrictToUserId) return;
       setTasks((cur) => (cur.some((t) => t.id === row.id) ? cur : [enrich(row), ...cur]));
+      scheduleRefresh();
     },
-    [enrich, restrictToUserId]
+    [enrich, restrictToUserId, scheduleRefresh]
   );
   const onUpdate = useCallback(
     (row: CleaningTask) => {
@@ -111,8 +142,12 @@ export function CleaningBoard({
         }
         return restrictToUserId ? [enrich(row), ...cur] : cur;
       });
+      // Cambió la nota: puede ser otro contacto, o un teléfono recién cargado.
+      if (row.brief_updated_at && Date.now() - Date.parse(row.brief_updated_at) < 60_000) {
+        scheduleRefresh();
+      }
     },
-    [enrich, restrictToUserId]
+    [enrich, restrictToUserId, scheduleRefresh]
   );
   const onDelete = useCallback((id: string) => {
     setTasks((cur) => cur.filter((t) => t.id !== id));
@@ -145,20 +180,36 @@ export function CleaningBoard({
   }, [restrictToUserId, router]);
 
   const open = openId ? tasks.find((t) => t.id === openId) ?? null : null;
+  const canEditBrief = isAdminLevel(currentUserRole);
+  const voiceFor = (t: CT): BriefVoice =>
+    canEditBrief
+      ? { to: "oficina", cleanerName: t.assigned_to ? (memberNames[t.assigned_to] ?? null) : null }
+      : { to: "limpieza" };
 
   return (
     <>
       <KanbanBoard<CT, CleaningStatus>
         columns={COLUMNS}
         items={tasks}
-        getStatus={(t) => t.status as CleaningStatus}
+        getStatus={cardStatus}
+        getVersion={cardVersion}
         setItemStatus={(t, s) => ({ ...t, status: s })}
         onMove={async (id, status) => {
           await changeCleaningStatus(id, status);
           setTasks((cur) => cur.map((t) => (t.id === id ? { ...t, status } : t)));
         }}
         onCardClick={(t) => setOpenId(t.id)}
-        renderCard={(t, { dragging }) => <CleaningCard task={t} dragging={dragging} nowMs={nowMs} />}
+        renderCard={(t, { dragging }) => (
+          <CleaningCard
+            task={t}
+            dragging={dragging}
+            nowMs={nowMs}
+            timezone={timezone}
+            voice={voiceFor(t)}
+            assigneeName={t.assigned_to ? (memberNames[t.assigned_to] ?? null) : null}
+            showAssignee={canEditBrief}
+          />
+        )}
         sortFn={(a, b) => new Date(a.scheduled_for).getTime() - new Date(b.scheduled_for).getTime()}
         xlCols={5}
       />
@@ -169,6 +220,10 @@ export function CleaningBoard({
         onOpenChange={(o) => !o && setOpenId(null)}
         currentUserId={currentUserId}
         currentUserRole={currentUserRole}
+        date={open ? ymdInTz(new Date(open.scheduled_for), timezone) : ""}
+        today={ymdInTz(new Date(nowMs), timezone)}
+        voice={open ? voiceFor(open) : { to: "limpieza" }}
+        canEditBrief={canEditBrief}
         onUpdated={(updated) =>
           setTasks((cur) =>
             cur.map((t) => (t.id === updated.id ? { ...t, ...updated, unit: t.unit } : t))
@@ -181,7 +236,7 @@ export function CleaningBoard({
       />
 
       {/* FAB siempre visible — vía garantizada para crear tickets de limpieza */}
-      <CleaningFormDialog units={units}>
+      <CleaningFormDialog units={units} canEditBrief={canEditBrief}>
         <Button
           size="lg"
           className="above-bar fixed bottom-6 right-6 z-40 h-14 rounded-full shadow-lg hover:shadow-xl gap-2 px-5"
@@ -193,7 +248,23 @@ export function CleaningBoard({
   );
 }
 
-function CleaningCard({ task, dragging, nowMs }: { task: CT; dragging: boolean; nowMs: number }) {
+function CleaningCard({
+  task,
+  dragging,
+  nowMs,
+  timezone,
+  voice,
+  assigneeName,
+  showAssignee,
+}: {
+  task: CT;
+  dragging: boolean;
+  nowMs: number;
+  timezone: string;
+  voice: BriefVoice;
+  assigneeName: string | null;
+  showAssignee: boolean;
+}) {
   const meta = CLEANING_STATUS_META[task.status as CleaningStatus];
   const cl = (task.checklist as { item: string; done: boolean }[]) ?? [];
   const done = cl.filter((c) => c.done).length;
@@ -242,6 +313,22 @@ function CleaningCard({ task, dragging, nowMs }: { task: CT; dragging: boolean; 
             {overdue && " · Atrasada"}
           </span>
         </div>
+        {active && (
+          <CleaningBriefSummary
+            brief={buildBrief(task, task.stays)}
+            today={ymdInTz(new Date(nowMs), timezone)}
+            voice={voice}
+            className="mt-2.5"
+          />
+        )}
+        {active && showAssignee && (
+          <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="truncate">{task.assigned_to ? (assigneeName ?? "Asignada") : "Sin asignar"}</span>
+            {briefReceipt(task).state === "vista" && (
+              <CheckCheck size={13} className="shrink-0 text-cyan-700 dark:text-cyan-300" aria-label="Vio la nota" />
+            )}
+          </p>
+        )}
         {total > 0 && (
           <div className="mt-2.5">
             <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">

@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { CLEANING_STATUS_META, TICKET_PRIORITY_META } from "@/lib/constants";
 import { changeCleaningStatus } from "@/lib/actions/cleaning";
 import { formatDayRelative } from "@/lib/format";
+import { briefHasSummary } from "@/lib/cleaning/brief";
+import { CleaningBriefSummary, ContactActions } from "@/components/cleaning/cleaning-brief-view";
 import { MobileProgressRing } from "./mobile-progress-ring";
 import type {
   MobileParteDiarioPayload,
@@ -115,6 +117,7 @@ export function MobileBriefing({ payload }: MobileBriefingProps) {
               <CleaningCard
                 key={row.task_id ?? row.unit_id}
                 row={row}
+                today={payload.today}
                 pending={pendingId === row.task_id || pendingTransition}
                 onToggle={() => handleToggle(row)}
               />
@@ -217,22 +220,28 @@ export function MobileBriefing({ payload }: MobileBriefingProps) {
 
 function CleaningCard({
   row,
+  today,
   pending,
   onToggle,
 }: {
   row: ParteDiarioCleaningRow;
+  today: string;
   pending: boolean;
   onToggle: () => void;
 }) {
   const done = row.status === "completada";
   return (
-    <li>
+    <li
+      className={cn(
+        "overflow-hidden rounded-2xl border bg-card",
+        done && "bg-emerald-500/5 border-emerald-500/20",
+      )}
+    >
       <button
         onClick={onToggle}
         disabled={pending || row.task_id === null}
         className={cn(
-          "w-full rounded-2xl border bg-card p-4 text-left flex items-center gap-3 transition-colors",
-          done && "bg-emerald-500/5 border-emerald-500/20",
+          "w-full p-4 text-left flex items-center gap-3 transition-colors",
           !done && "active:bg-muted/30",
         )}
       >
@@ -278,6 +287,21 @@ function CleaningCard({
           </p>
         </div>
       </button>
+      {/* Afuera del botón: tocar el teléfono no puede tildar la limpieza. */}
+      {row.brief && briefHasSummary(row.brief) && !done ? (
+        <div className="space-y-3 px-4 pb-4 pl-[3.75rem]">
+          <CleaningBriefSummary
+            brief={row.brief}
+            today={today}
+            voice={{ to: "limpieza" }}
+            full
+            className="space-y-1.5 text-sm"
+          />
+          {row.brief.contact ? (
+            <ContactActions name={row.brief.contact.name} phone={row.brief.contact.phone} />
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }

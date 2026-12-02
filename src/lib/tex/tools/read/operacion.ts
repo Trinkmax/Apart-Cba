@@ -8,7 +8,13 @@
  */
 import { z } from "zod/v4";
 import { getUnreadCount, listNotifications } from "@/lib/actions/notifications";
-import { listCleaningTasks, listUnitCleanliness } from "@/lib/actions/cleaning";
+import {
+  listCleaningTasks,
+  listCleaningTasksWithStays,
+  listUnitCleanliness,
+  type CleaningTaskWithStays,
+} from "@/lib/actions/cleaning";
+import { arrivalEnd, buildBrief, departureEnd, keysSummary, prepText, type BriefVoice } from "@/lib/cleaning/brief";
 import { listUnitRefs } from "@/lib/actions/units";
 import { listOrgMemberNames } from "@/lib/actions/team";
 import { listTickets } from "@/lib/actions/tickets";
@@ -150,6 +156,21 @@ const DUE: Record<UnitCleanliness["due"], { label: string; rank: number }> = {
   tomorrow: { label: "sale el huésped mañana", rank: 2 },
 };
 
+/** Lo que dice la nota para limpieza, en los mismos textos que la pantalla. */
+function briefData(t: CleaningTaskWithStays, today: string, date: string | null, voice: BriefVoice) {
+  const brief = buildBrief(t, t.stays);
+  const line = (end: { title: string; detail: string | null } | null) =>
+    end ? [end.title, end.detail].filter(Boolean).join(", ") : undefined;
+  return {
+    sale: line(departureEnd(t.stays, date ?? today, today)),
+    entra: line(arrivalEnd(t.stays, today)),
+    ...(brief.prep.count ? { para_cuantos: prepText(brief) } : {}),
+    ...(brief.keys ? { llaves: keysSummary(brief.keys, voice) } : {}),
+    ...(brief.contact ? { contacto: [brief.contact.name, brief.contact.phone].filter(Boolean).join(" ") } : {}),
+    notas: clip(brief.note, 140),
+  };
+}
+
 export const limpieza = defineRead({
   name: "limpieza",
   label: "Mirando la limpieza…",
@@ -162,16 +183,16 @@ export const limpieza = defineRead({
   action: "view",
   async run(_input, ctx): Promise<ReadResult> {
     const tz = ctx.org.timezone;
-    const when = (t: CleaningRow) => {
+    const when = (t: Pick<CleaningRow, "scheduled_for">) => {
       const ymd = localYmd(t.scheduled_for, tz);
       return { ymd, label: [ymd ? shortDate(ymd, ctx.today) : null, localTime(t.scheduled_for, tz)].filter(Boolean).join(" ") };
     };
 
     if (!isAdminLevel(ctx.role)) {
-      // listCleaningTasks ya devuelve sólo las tareas asignadas a esta persona.
-      const r = await attempt(() => listCleaningTasks({}));
+      // Ya devuelve sólo las tareas asignadas a esta persona, con el contacto que le compartieron.
+      const r = await attempt(() => listCleaningTasksWithStays({}));
       if (!r.ok) return r;
-      const mine = (r.value as unknown as CleaningRow[])
+      const mine = r.value
         .filter((t) => t.status === "pendiente" || t.status === "en_progreso")
         .sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
       const href = ctx.role === "limpieza" ? "/m/limpieza" : "/m";
@@ -188,7 +209,7 @@ export const limpieza = defineRead({
               hora: localTime(t.scheduled_for, tz),
               estado: t.status,
               ...(w.ymd && w.ymd < ctx.today ? { atrasada: true } : {}),
-              notas: clip(t.notes, 140),
+              ...briefData(t, ctx.today, w.ymd, { to: "limpieza" }),
             };
           }),
         },

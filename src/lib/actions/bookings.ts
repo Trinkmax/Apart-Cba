@@ -24,7 +24,7 @@ import type {
   CashMovement,
 } from "@/lib/types/database";
 import { BOOKING_STATUS_META } from "@/lib/constants";
-import { completionCutoffYmd, DEFAULT_ORG_TIMEZONE } from "@/lib/dates";
+import { completionCutoffYmd, dayRangeInTz, DEFAULT_ORG_TIMEZONE, todayYmdInTz } from "@/lib/dates";
 import {
   isGenericGuestName,
   normalizeEmail,
@@ -1089,6 +1089,11 @@ export async function getUnitReadinessForCheckIn(
   await requireSession();
   const { organization } = await getCurrentOrg();
   const admin = createAdminClient();
+  const timezone = organization.timezone || DEFAULT_ORG_TIMEZONE;
+  // Una limpieza agendada para más adelante no ensucia el depto de hoy: con una
+  // nota para limpieza cargada antes de tiempo, la tarea de la SALIDA de esta
+  // misma reserva ya existe cuando entra el huésped.
+  const endOfToday = dayRangeInTz(todayYmdInTz(timezone), timezone).endIso;
 
   const [unitRes, cleaningRes, ticketsRes] = await Promise.all([
     admin
@@ -1103,6 +1108,7 @@ export async function getUnitReadinessForCheckIn(
       .eq("unit_id", unitId)
       .eq("organization_id", organization.id)
       .in("status", ["pendiente", "en_progreso"])
+      .lt("scheduled_for", endOfToday)
       .order("scheduled_for", { ascending: true }),
     admin
       .from("maintenance_tickets")

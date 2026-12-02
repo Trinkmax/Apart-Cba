@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
 import { getCurrentOrg } from "./org";
 import { requireSession } from "./auth";
-import { can } from "@/lib/permissions";
+import { can, isAdminLevel } from "@/lib/permissions";
 import type {
   DailyReport,
   DailyReportStatus,
@@ -39,6 +39,16 @@ import {
   tomorrowYmdInTz,
 } from "@/lib/dates";
 import { CHECKOUT_BOOKING_STATUSES, isStayContinuation } from "@/lib/cleaning/cleanliness";
+import {
+  BRIEF_SELECT,
+  NO_STAYS,
+  briefReceipt,
+  briefWithoutPhones,
+  buildBrief,
+  staysForCleaner,
+  type BriefFields,
+} from "@/lib/cleaning/brief";
+import { loadCleaningStays } from "@/lib/cleaning/server";
 
 function dateLabelEs(ymd: string): string {
   // Render bonito en español: "Miércoles 7 de mayo".
@@ -215,6 +225,34 @@ async function loadCleanerLoads(
   }));
 }
 
+/** Una limpieza con lo que hace falta para la fila del parte y su nota. */
+type CleaningJoin = {
+  id: string;
+  unit_id: string;
+  scheduled_for: string;
+  status: NonNullable<ParteDiarioCleaningRow["status"]>;
+  assigned_to: string | null;
+  booking_out_id: string | null;
+  unit: { id: string; code: string; name: string } | null;
+} & BriefFields & {
+    brief_updated_at: string | null;
+    brief_seen_at: string | null;
+    brief_seen_by: string | null;
+  };
+
+/** La nota de un check-out que todavía no tiene tarea: sólo lo que dice el calendario. */
+const EMPTY_BRIEF_FIELDS: BriefFields = {
+  prep_guests: null,
+  booking_in_id: null,
+  keys_pickup: null,
+  keys_pickup_detail: null,
+  keys_dropoff: null,
+  contact_booking_id: null,
+  contact_name: null,
+  contact_phone: null,
+  notes: null,
+};
+
 type OrgBrandingForSnapshot = {
   id: string;
   name: string;
@@ -248,15 +286,7 @@ async function buildSnapshot(
     unit: { id: string; code: string; name: string } | null;
     guest: { id: string; full_name: string } | null;
   };
-  type CleaningJoin = {
-    id: string;
-    unit_id: string;
-    scheduled_for: string;
-    status: NonNullable<ParteDiarioCleaningRow["status"]>;
-    assigned_to: string | null;
-    booking_out_id: string | null;
-    unit: { id: string; code: string; name: string } | null;
-  };
+
   type TicketJoin = {
     id: string;
     unit_id: string;
@@ -313,7 +343,7 @@ async function buildSnapshot(
       admin
         .from("cleaning_tasks")
         .select(
-          `id, unit_id, scheduled_for, status, assigned_to, booking_out_id,
+          `id, unit_id, scheduled_for, status, assigned_to, booking_out_id, ${BRIEF_SELECT},
            unit:units(id, code, name)`,
         )
         .eq("organization_id", orgId)
@@ -351,7 +381,7 @@ async function buildSnapshot(
         admin,
         orgId,
         dayRange.startIso,
-        `id, unit_id, scheduled_for, status, assigned_to, booking_out_id,
+        `id, unit_id, scheduled_for, status, assigned_to, booking_out_id, ${BRIEF_SELECT},
          unit:units!inner(id, code, name)`,
       ).or(carriedOverStatusFilter(dayRange.startIso)),
     ]);
@@ -435,8 +465,22 @@ async function buildSnapshot(
   const userIdsArr = [...allUserIds];
   const missingBookingIdsArr = [...missingBookingIds];
 
+  // Check-outs del día sin tarea todavía: también interesa quién entra después.
+  const unitsWithTask = new Set(cleaningJoinRows.map((c) => c.unit_id));
+  const ghostTaskId = (bookingId: string) => `ghost:${bookingId}`;
+  const ghostOuts = checkOuts.filter((b) => !unitsWithTask.has(b.unit_id));
+
   // BATCH 2 — lookups dependientes
-  const [profilesRes, missingBookingsRes] = await Promise.all([
+  const [staysByTask, profilesRes, missingBookingsRes] = await Promise.all([
+    loadCleaningStays(admin, orgId, timezone, [
+      ...allCleaningRows.filter((c) => c.status !== "completada"),
+      ...ghostOuts.map((b) => ({
+        id: ghostTaskId(b.booking_id),
+        unit_id: b.unit_id,
+        booking_out_id: b.booking_id,
+        scheduled_for: dayRange.startIso,
+      })),
+    ]),
     userIdsArr.length > 0
       ? admin.from("user_profiles").select("user_id, full_name").in("user_id", userIdsArr)
       : Promise.resolve({ data: [] as { user_id: string; full_name: string | null }[] }),
@@ -483,6 +527,8 @@ async function buildSnapshot(
       guest_name: meta?.guest_name ?? null,
       check_out_time: meta?.check_out_time ?? null,
       overdue,
+      brief: briefWithoutPhones(buildBrief(c, staysByTask.get(c.id) ?? NO_STAYS)),
+      brief_receipt: briefReceipt(c).state,
     };
   };
   const realCleanings = cleaningJoinRows.map((c) => toCleaningRow(c, false));
@@ -490,10 +536,7 @@ async function buildSnapshot(
 
   // Sólo las del día tapan al "fantasma" de un check-out: una atrasada es otra
   // salida, y el check-out de hoy necesita su propia limpieza.
-  const realUnitIds = new Set(realCleanings.map((c) => c.unit_id));
-  const ghosts: ParteDiarioCleaningRow[] = checkOuts
-    .filter((b) => !realUnitIds.has(b.unit_id))
-    .map((b) => ({
+  const ghosts: ParteDiarioCleaningRow[] = ghostOuts.map((b) => ({
       task_id: null,
       unit_id: b.unit_id,
       unit_code: b.unit_code,
@@ -505,6 +548,9 @@ async function buildSnapshot(
       booking_out_id: b.booking_id,
       guest_name: b.guest_name,
       check_out_time: null,
+      brief: briefWithoutPhones(
+        buildBrief(EMPTY_BRIEF_FIELDS, staysByTask.get(ghostTaskId(b.booking_id)) ?? NO_STAYS),
+      ),
     }));
 
   // Atrasadas primero: son las que más urgen.
@@ -608,8 +654,9 @@ export async function getParteDiarioForUser(
   date?: string,
 ): Promise<MobileParteDiarioPayload> {
   const session = await requireSession();
-  const { organization } = await getCurrentOrg();
-  const targetUser = userId ?? session.userId;
+  const { organization, role } = await getCurrentOrg();
+  // Trae el contacto que le compartieron a esa persona: cada una ve lo suyo.
+  const targetUser = userId && isAdminLevel(role) ? userId : session.userId;
   const settings = await ensureSettings(organization.id, organization.name);
   const reportDate = date ?? todayYmdInTz(settings.timezone);
 
@@ -627,7 +674,7 @@ export async function getParteDiarioForUser(
       admin
         .from("cleaning_tasks")
         .select(
-          `id, unit_id, scheduled_for, status, assigned_to, booking_out_id,
+          `id, unit_id, scheduled_for, status, assigned_to, booking_out_id, ${BRIEF_SELECT},
          unit:units(id, code, name)`,
         )
         .eq("organization_id", organization.id)
@@ -662,7 +709,7 @@ export async function getParteDiarioForUser(
         admin,
         organization.id,
         dayStartIso,
-        `id, unit_id, scheduled_for, status, assigned_to, booking_out_id,
+        `id, unit_id, scheduled_for, status, assigned_to, booking_out_id, ${BRIEF_SELECT},
          unit:units!inner(id, code, name)`,
       )
         .eq("assigned_to", targetUser)
@@ -670,15 +717,7 @@ export async function getParteDiarioForUser(
         .order("scheduled_for"),
     ]);
 
-  type CleaningJoin = {
-    id: string;
-    unit_id: string;
-    scheduled_for: string;
-    status: NonNullable<ParteDiarioCleaningRow["status"]>;
-    assigned_to: string | null;
-    booking_out_id: string | null;
-    unit: { id: string; code: string; name: string } | null;
-  };
+
   type TicketJoin = {
     id: string;
     unit_id: string;
@@ -712,22 +751,30 @@ export async function getParteDiarioForUser(
     ),
   );
   const bookingMetaById = new Map<string, { guest_name: string | null; check_out_time: string | null }>();
-  if (outBookingIds.length > 0) {
-    const { data: bks } = await admin
-      .from("bookings")
-      .select(`id, check_out_time, guest:guests(id, full_name)`)
-      .in("id", outBookingIds);
-    for (const b of bks ?? []) {
-      const row = b as unknown as {
-        id: string;
-        check_out_time: string | null;
-        guest: { full_name: string } | null;
-      };
-      bookingMetaById.set(row.id, {
-        guest_name: row.guest?.full_name ?? null,
-        check_out_time: row.check_out_time,
-      });
-    }
+  const [staysByTask, bookingsRes] = await Promise.all([
+    loadCleaningStays(
+      admin,
+      organization.id,
+      settings.timezone,
+      [...carriedRows, ...dayCleaningRows].filter((c) => c.status !== "completada"),
+    ),
+    outBookingIds.length > 0
+      ? admin
+          .from("bookings")
+          .select(`id, check_out_time, guest:guests(id, full_name)`)
+          .in("id", outBookingIds)
+      : Promise.resolve({ data: [] as unknown[] }),
+  ]);
+  for (const b of bookingsRes.data ?? []) {
+    const row = b as unknown as {
+      id: string;
+      check_out_time: string | null;
+      guest: { full_name: string } | null;
+    };
+    bookingMetaById.set(row.id, {
+      guest_name: row.guest?.full_name ?? null,
+      check_out_time: row.check_out_time,
+    });
   }
 
   const toCleaningRow = (c: CleaningJoin, overdue: boolean): ParteDiarioCleaningRow => {
@@ -745,6 +792,9 @@ export async function getParteDiarioForUser(
       guest_name: meta?.guest_name ?? null,
       check_out_time: meta?.check_out_time ?? null,
       overdue,
+      // Sus limpiezas: acá sí va el contacto que le compartieron, y ninguno más.
+      brief: buildBrief(c, staysForCleaner(c, staysByTask.get(c.id) ?? NO_STAYS)),
+      brief_receipt: briefReceipt(c).state,
     };
   };
   // Las atrasadas arriba: es lo primero que hay que hacer en el turno.
@@ -797,6 +847,7 @@ export async function getParteDiarioForUser(
     date: reportDate,
     date_label: dateLabelEs(reportDate),
     greeting_name: firstName,
+    today: todayYmdInTz(settings.timezone),
     cleanings,
     maintenance,
     tareas,

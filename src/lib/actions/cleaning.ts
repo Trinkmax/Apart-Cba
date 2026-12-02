@@ -15,12 +15,14 @@ import {
   ymdInTz,
   zonedTimeToUtc,
 } from "@/lib/dates";
-import { DEFAULT_CHECKLIST } from "@/lib/cleaning/default-checklist";
+import { checklistForOrg, loadCleaningStays } from "@/lib/cleaning/server";
+import { NO_STAYS, staysForCleaner, type CleaningStays } from "@/lib/cleaning/brief";
 import {
   CHECKOUT_BOOKING_STATUSES,
   CLEANING_OVERDUE_DAYS,
   computeCleanlinessByUnit,
   computeUnitCleanliness,
+  isOpenCleaning,
   isStayContinuation,
   taskCoversCheckout,
   uncoveredCheckouts,
@@ -32,6 +34,7 @@ import type {
   CleaningEvent,
   CleaningStatus,
   CleaningTask,
+  UnitRef,
   UnitStatus,
 } from "@/lib/types/database";
 
@@ -154,32 +157,15 @@ const cleaningSchema = z.object({
 
 export type CleaningInput = z.infer<typeof cleaningSchema>;
 
-/**
- * Plantilla de checklist de la organización, o la lista por defecto si todavía
- * no la editaron. Cada limpieza guarda SU copia: cambiar la plantilla no
- * reescribe las que ya se hicieron.
- */
-async function checklistForOrg(
-  organizationId: string,
-): Promise<{ item: string; done: boolean }[]> {
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from("organizations")
-    .select("cleaning_checklist")
-    .eq("id", organizationId)
-    .maybeSingle();
-  const items = (data?.cleaning_checklist as string[] | null) ?? [];
-  const base = items.length > 0 ? items : DEFAULT_CHECKLIST;
-  return base.map((item) => ({ item, done: false }));
-}
-
-export async function listCleaningTasks(filters?: {
+export interface CleaningTaskFilters {
   status?: CleaningStatus;
   assignedTo?: string;
   upcoming?: boolean;
   /** Si es `true`, devuelve sólo las tareas ya archivadas por el reset semanal. Default: sólo activas. */
   showArchived?: boolean;
-}) {
+}
+
+export async function listCleaningTasks(filters?: CleaningTaskFilters) {
   const session = await requireSession();
   const { organization, role } = await getCurrentOrg();
   const admin = createAdminClient();
@@ -208,6 +194,34 @@ export async function listCleaningTasks(filters?: {
     : await q.order("scheduled_for");
   if (error) throw new Error(error.message);
   return data ?? [];
+}
+
+/** Una limpieza con su depto y con quién sale y quién entra: lo que arma la nota. */
+export type CleaningTaskWithStays = CleaningTask & { unit: UnitRef; stays: CleaningStays };
+
+/**
+ * Las limpiezas activas con lo que hace falta para mostrar la nota (brief.ts).
+ * Sólo se buscan las estadías de las que faltan hacer. A quien no es de la
+ * administración le llega únicamente el teléfono que decidieron compartirle.
+ */
+export async function listCleaningTasksWithStays(
+  filters?: Omit<CleaningTaskFilters, "showArchived">,
+): Promise<CleaningTaskWithStays[]> {
+  const [tasks, { organization, role }] = await Promise.all([
+    listCleaningTasks(filters) as Promise<Array<CleaningTask & { unit: UnitRef }>>,
+    getCurrentOrg(),
+  ]);
+  const stays = await loadCleaningStays(
+    createAdminClient(),
+    organization.id,
+    organization.timezone || DEFAULT_ORG_TIMEZONE,
+    tasks.filter((t) => isOpenCleaning(t.status)),
+  );
+  const seesGuests = isAdminLevel(role);
+  return tasks.map((t) => {
+    const found = stays.get(t.id) ?? NO_STAYS;
+    return { ...t, stays: seesGuests ? found : staysForCleaner(t, found) };
+  });
 }
 
 /**
@@ -338,7 +352,7 @@ export async function ensureCleaningTasksForCheckouts(
   // → idempotencia) y hacer UN insert batch. Se itera por booking (no por
   // unidad) para que un booking viejo ya limpiado no tape al checkout real
   // del día cuando ambos comparten unidad.
-  const checklist = await checklistForOrg(organizationId);
+  const checklist = await checklistForOrg(admin, organizationId);
   const taskRows: Array<{
     organization_id: string;
     unit_id: string;
@@ -639,7 +653,7 @@ async function markUnitClean(context: CleanlinessWriteContext): Promise<void> {
   // medianoche): se crea para que la decisión quede guardada y no vuelva a avisar.
   const uncovered = uncoveredCheckouts({ tasks, stays, today });
   if (uncovered.length > 0) {
-    const checklist = await checklistForOrg(organizationId);
+    const checklist = await checklistForOrg(admin, organizationId);
     const { data: created, error } = await admin
       .from("cleaning_tasks")
       .insert(
@@ -759,7 +773,7 @@ async function markUnitDirty(context: CleanlinessWriteContext): Promise<void> {
         booking_out_id: null,
         scheduled_for: new Date().toISOString(),
         status: "pendiente",
-        checklist: await checklistForOrg(organizationId),
+        checklist: await checklistForOrg(admin, organizationId),
       })
       .select("id")
       .single();
@@ -799,11 +813,11 @@ export async function createCleaningTask(input: CleaningInput) {
       DEFAULT_ORG_TIMEZONE,
     ).toISOString();
   }
+  const admin = createAdminClient();
   const checklist =
     validated.checklist.length > 0
       ? validated.checklist
-      : await checklistForOrg(organization.id);
-  const admin = createAdminClient();
+      : await checklistForOrg(admin, organization.id);
   // El Parte diario crea la limpieza de un check-out que no tenía tarea: va
   // atada a esa reserva. El trigger de check-out sólo reconoce como "la
   // limpieza de esta salida" a las tareas con su booking_out_id; sin el

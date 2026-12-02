@@ -157,6 +157,7 @@ export default async function ParteDiarioPage({ searchParams }: PageProps) {
           />
           <SuciosSection
             date={payload.date}
+            today={todayInTz}
             rows={payload.sucios}
             cleaners={payload.cleaner_loads}
             canEdit={canEdit}

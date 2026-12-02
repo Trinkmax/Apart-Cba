@@ -1,18 +1,16 @@
 import { Sparkles } from "lucide-react";
 import { getSession } from "@/lib/actions/auth";
 import { getCurrentOrg } from "@/lib/actions/org";
-import { listCleaningTasks } from "@/lib/actions/cleaning";
+import { listCleaningTasksWithStays } from "@/lib/actions/cleaning";
 import { MobileCleaningList } from "@/components/cleaning/mobile-cleaning-list";
-import type { CleaningTask, UnitRef } from "@/lib/types/database";
 import { LiveRefresh } from "@/components/realtime/live-refresh";
-
-type CT = CleaningTask & { unit: UnitRef };
+import { DEFAULT_ORG_TIMEZONE } from "@/lib/dates";
 
 export default async function MobileLimpiezaPage() {
   const session = await getSession();
   if (!session) return null;
-  const { role } = await getCurrentOrg();
-  const assigned = (await listCleaningTasks({ assignedTo: session.userId })) as CT[];
+  const { organization, role } = await getCurrentOrg();
+  const assigned = await listCleaningTasksWithStays({ assignedTo: session.userId });
   const mine = assigned.filter((c) =>
     ["pendiente", "en_progreso", "completada"].includes(c.status)
   );
@@ -28,6 +26,7 @@ export default async function MobileLimpiezaPage() {
         tasks={mine}
         currentUserId={session.userId}
         currentUserRole={role}
+        timezone={organization.timezone || DEFAULT_ORG_TIMEZONE}
       />
     </div>
   );

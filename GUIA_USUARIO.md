@@ -159,6 +159,14 @@ Tareas de turnover entre huéspedes.
 - La persona la marca **En progreso** al empezar y **Completada** al terminar.
 - El admin / recepción la pasa a **Verificada** después de revisar — recién ahí la unidad vuelve a quedar **Disponible**.
 
+**Nota para limpieza** — lo que tiene que saber quien va a limpiar:
+- **Para cuántos** dejarlo listo. Si la reserva lo dice, ya viene puesto; si vino de Airbnb o Booking sin la cantidad, tocás hasta la última persona.
+- **Llaves**: si las recibe del huésped, si las dejan en un lugar o si las coordinan ustedes, y dónde las deja al terminar. Se acuerda de lo que hicieron la última vez en ese depto.
+- **A quién puede llamar**: quien sale, quien entra u otra persona. Quien limpia ve sólo ese número.
+- **Algo más**: lo que quieras.
+
+Se carga desde **Limpieza**, desde **Sucios** en el Parte diario, o tocando una reserva en el calendario (aunque falten días para la salida). Le aparece en su celular a la persona asignada y vos ves cuándo la vio. Si quien limpia no usa el sistema, **Guardar y mandar por WhatsApp** le manda la nota armada.
+
 ### 5.3 Conserjería (`/dashboard/conserjeria`)
 
 Pedidos de los huéspedes durante su estadía: toallas extra, restaurantes, traslados, lo que sea.
@@ -270,7 +278,7 @@ Cuando entrás desde un celular o vas directo a la URL `/m`, te encuentra una ve
 
 **Flujo típico** del personal de limpieza:
 1. Abre `/m` en el celu apenas llega.
-2. Ve sus tareas del día con la unidad y la dirección.
+2. Ve sus tareas del día: a qué hora sale uno y entra el otro, para cuántos, las llaves, a quién llamar y la dirección.
 3. Marca **En progreso** al entrar a limpiar.
 4. Marca **Completada** al terminar (puede sumar foto si el sistema lo pide).
 5. El admin / recepción la pasa a **Verificada** desde el dashboard.

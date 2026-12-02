@@ -7,6 +7,7 @@ import { listCleaningTasks } from "@/lib/actions/cleaning";
 import { listTickets } from "@/lib/actions/tickets";
 import { listConciergeRequests } from "@/lib/actions/concierge";
 import { listUnitTips } from "@/lib/actions/unit-tips";
+import { briefReceipt } from "@/lib/cleaning/brief";
 import { can, isAdminLevel } from "@/lib/permissions";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +35,7 @@ export default async function MobileHome() {
   const myCleaning = (cleaning as CleaningTask[]).filter(
     (c) => c.assigned_to === session.userId && ["pendiente", "en_progreso"].includes(c.status)
   );
+  const newNotes = myCleaning.filter((c) => briefReceipt(c).state === "sin_ver").length;
   const myTickets = (tickets as MaintenanceTicket[]).filter((t) => t.assigned_to === session.userId);
   const pendingConcierge = (concierge as { status: string }[]).filter((c) => c.status === "pendiente").length;
 
@@ -61,7 +63,15 @@ export default async function MobileHome() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="font-semibold">Mis tareas de limpieza</div>
-              <div className="text-xs text-muted-foreground">{myCleaning.length} pendientes hoy</div>
+              <div className="text-xs text-muted-foreground">
+                {myCleaning.length === 1 ? "1 pendiente" : `${myCleaning.length} pendientes`}
+                {newNotes > 0 && (
+                  <span className="font-medium text-amber-800 dark:text-amber-300">
+                    {" · "}
+                    {newNotes === 1 ? "1 nota nueva" : `${newNotes} notas nuevas`}
+                  </span>
+                )}
+              </div>
             </div>
             {myCleaning.length > 0 && (
               <Badge className="bg-cyan-500 text-white shrink-0">{myCleaning.length}</Badge>

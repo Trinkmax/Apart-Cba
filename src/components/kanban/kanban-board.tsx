@@ -34,6 +34,12 @@ export interface KanbanBoardProps<T extends { id: string }, S extends string> {
   onCardClick?: (item: T) => void;
   renderCard: (item: T, opts: { dragging: boolean }) => React.ReactNode;
   sortFn?: (a: T, b: T) => number;
+  /**
+   * Cambia cuando cambia lo que muestra la tarjeta. Sin esto el tablero sólo se
+   * re-sincroniza si se agrega, se saca o se mueve una, y una nota editada seguía
+   * mostrando el texto viejo.
+   */
+  getVersion?: (item: T) => string;
   className?: string;
   /** number of grid columns at xl breakpoint (default 4) */
   xlCols?: number;
@@ -48,6 +54,7 @@ export function KanbanBoard<T extends { id: string }, S extends string>({
   onCardClick,
   renderCard,
   sortFn,
+  getVersion,
   className,
   xlCols = 4,
 }: KanbanBoardProps<T, S>) {
@@ -57,7 +64,7 @@ export function KanbanBoard<T extends { id: string }, S extends string>({
   const [, startTransition] = useTransition();
 
   // sync external changes (when parent re-fetches o cuando se cambia el status fuera del board)
-  useStableSync(initialItems, getStatus, setItems);
+  useStableSync(initialItems, getStatus, setItems, getVersion);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const dndId = useId();
@@ -233,14 +240,17 @@ function DraggableCard({
 function useStableSync<T extends { id: string }, S extends string>(
   externalItems: T[],
   getStatus: (item: T) => S,
-  setItems: React.Dispatch<React.SetStateAction<T[]>>
+  setItems: React.Dispatch<React.SetStateAction<T[]>>,
+  getVersion?: (item: T) => string
 ) {
   const stamp = useRef<string>("");
   useEffect(() => {
-    const sig = externalItems.map((x) => `${x.id}:${getStatus(x)}`).join("|");
+    const sig = externalItems
+      .map((x) => `${x.id}:${getStatus(x)}:${getVersion?.(x) ?? ""}`)
+      .join("|");
     if (sig !== stamp.current) {
       stamp.current = sig;
       setItems(externalItems);
     }
-  }, [externalItems, getStatus, setItems]);
+  }, [externalItems, getStatus, setItems, getVersion]);
 }

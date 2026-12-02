@@ -1,5 +1,8 @@
 import { Plus, Sparkles } from "lucide-react";
-import { listCleaningTasks } from "@/lib/actions/cleaning";
+import { listCleaningTasks, listCleaningTasksWithStays } from "@/lib/actions/cleaning";
+import { listTeamFirstNames } from "@/lib/actions/cleaning-brief";
+import { DEFAULT_ORG_TIMEZONE } from "@/lib/dates";
+import { isAdminLevel } from "@/lib/permissions";
 import { listUnitsEnriched } from "@/lib/actions/units";
 import { getCurrentOrg } from "@/lib/actions/org";
 import { requireSession } from "@/lib/actions/auth";
@@ -24,12 +27,15 @@ export default async function LimpiezaPage({
   const { historial } = await searchParams;
   const showArchived = historial === "1";
 
-  const [session, { organization, role }, tasks, units] = await Promise.all([
+  const [session, { organization, role }, active, archived, units, memberNames] = await Promise.all([
     requireSession(),
     getCurrentOrg(),
-    listCleaningTasks({ showArchived }) as Promise<CT[]>,
+    showArchived ? Promise.resolve([]) : listCleaningTasksWithStays(),
+    showArchived ? (listCleaningTasks({ showArchived }) as Promise<CT[]>) : Promise.resolve([]),
     listUnitsEnriched(),
+    listTeamFirstNames(),
   ]);
+  const tasks: CT[] = showArchived ? archived : active;
 
   const pendientes = tasks.filter((t) => t.status === "pendiente").length;
   const unitsLite = units.map((u) => ({
@@ -87,7 +93,7 @@ export default async function LimpiezaPage({
         <div className="flex items-center gap-2">
           <HistoryToggle basePath="/dashboard/limpieza" active={showArchived} />
           {!showArchived && (
-            <CleaningFormDialog units={unitsLite}>
+            <CleaningFormDialog units={unitsLite} canEditBrief={isAdminLevel(role)}>
               <Button className="gap-2">
                 <Plus size={16} /> Nueva tarea
               </Button>
@@ -104,10 +110,12 @@ export default async function LimpiezaPage({
       ) : (
         <CleaningBoard
           organizationId={organization.id}
-          initialTasks={tasks}
+          initialTasks={active}
           units={unitsLite}
           currentUserId={session.userId}
           currentUserRole={role}
+          timezone={organization.timezone || DEFAULT_ORG_TIMEZONE}
+          memberNames={memberNames}
         />
       )}
     </div>

@@ -16,6 +16,7 @@ import { Separator } from "@/components/ui/separator";
 import { BookingFormDialog } from "@/components/bookings/booking-form-dialog";
 import { BookingStatusMenu } from "@/components/bookings/booking-status-menu";
 import { BookingActions } from "@/components/bookings/booking-actions";
+import { BookingCleaningNoteButton } from "@/components/cleaning/booking-cleaning-note-button";
 import { ExtensionHistory } from "@/components/bookings/extension-history";
 import { QuickPayCard } from "@/components/bookings/quick-pay-card";
 import { ExtraChargeDialog } from "@/components/bookings/extra-charge-dialog";
@@ -216,6 +217,11 @@ export default async function BookingDetailPage({ params }: { params: Promise<{ 
               <Badge variant="secondary">{nights} {nights === 1 ? "noche" : "noches"}</Badge>
               <Badge variant="secondary">{b.guests_count} {b.guests_count === 1 ? "huésped" : "huéspedes"}</Badge>
             </div>
+            {canEditBooking && !b.is_block && b.status !== "cancelada" && b.status !== "no_show" && (
+              <div className="mt-3">
+                <BookingCleaningNoteButton bookingId={b.id} />
+              </div>
+            )}
           </div>
 
           <Separator />
