@@ -15,6 +15,7 @@ function candidate(overrides: Partial<PeriodRevertCandidate> = {}): PeriodRevert
     last_edited_by: null,
     has_manual_lines: false,
     has_edits: false,
+    has_note: false,
     net_payable: 1000,
     currency: "ARS",
     owner_name: "Ana",
@@ -45,13 +46,18 @@ describe("revertKeepReason", () => {
     expect(revertKeepReason(candidate({ last_edited_by: "u1" }))).toBe("editada");
   });
 
+  it("una nota tampoco: volver a generar el mes no la trae", () => {
+    expect(revertKeepReason(candidate({ has_note: true }))).toBe("nota");
+    expect(revertKeepReason(candidate({ has_note: true, has_edits: true }))).toBe("editada");
+  });
+
   it("ante un estado o un origen desconocido, no borra", () => {
     expect(revertKeepReason(candidate({ status: "otro" }))).toBe("revisada");
     expect(revertKeepReason(candidate({ origin: null }))).toBe("manual");
   });
 
   it("cada motivo tiene su texto", () => {
-    for (const reason of ["pagada", "enviada", "disputada", "revisada", "manual", "editada"] as const) {
+    for (const reason of ["pagada", "enviada", "disputada", "revisada", "manual", "editada", "nota"] as const) {
       expect(REVERT_KEEP_LABEL[reason]).toBeTruthy();
     }
   });

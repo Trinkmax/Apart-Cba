@@ -31,6 +31,7 @@ import { formatMoney, parseAmountInput } from "@/lib/format";
 import { todayYmdInTz, zonedTimeToUtc } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { CashAccount } from "@/lib/types/database";
+import { SettlementNoteReminder } from "./settlement-note";
 
 type Split = { key: string; account_id: string; amount: string };
 
@@ -193,6 +194,8 @@ export function RecordPaymentDialog({
               : "Crea un egreso en Caja por cada cuenta y marca la liquidación como pagada."}
           </DialogDescription>
         </DialogHeader>
+
+        <SettlementNoteReminder settlementId={settlementId} />
 
         {eligible.length === 0 ? (
           <p className="text-sm text-muted-foreground py-4">

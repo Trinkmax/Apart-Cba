@@ -14,7 +14,8 @@ export type RevertKeepReason =
   | "disputada"
   | "revisada"
   | "manual"
-  | "editada";
+  | "editada"
+  | "nota";
 
 export const REVERT_KEEP_LABEL: Record<RevertKeepReason, string> = {
   pagada: "Pagada: primero hay que anular el pago",
@@ -23,6 +24,7 @@ export const REVERT_KEEP_LABEL: Record<RevertKeepReason, string> = {
   revisada: "Ya está revisada",
   manual: "Armada a mano",
   editada: "Tiene cambios hechos a mano",
+  nota: "Tiene una nota",
 };
 
 export interface PeriodRevertCandidate {
@@ -35,6 +37,8 @@ export interface PeriodRevertCandidate {
   has_manual_lines: boolean;
   /** Historial que no sea una regeneración: alguien la editó o le cambió el estado. */
   has_edits: boolean;
+  /** Alguien le dejó una nota (087): borrarla la perdería, y regenerar no la trae. */
+  has_note: boolean;
   net_payable: number;
   currency: string;
   owner_name: string;
@@ -50,6 +54,7 @@ export function revertKeepReason(candidate: PeriodRevertCandidate): RevertKeepRe
   if (candidate.has_manual_lines || candidate.has_edits || candidate.last_edited_by) {
     return "editada";
   }
+  if (candidate.has_note) return "nota";
   return null;
 }
 

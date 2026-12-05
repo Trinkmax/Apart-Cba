@@ -29,11 +29,13 @@ export function SettlementDeleteButton({
   ownerName,
   period,
   paid,
+  hasNote = false,
 }: {
   id: string;
   ownerName: string;
   period: string;
   paid: boolean;
+  hasNote?: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -91,7 +93,8 @@ export function SettlementDeleteButton({
           <AlertDialogTitle>¿Eliminar la liquidación?</AlertDialogTitle>
           <AlertDialogDescription>
             {ownerName} · {period}. Se borra de forma permanente junto con su
-            detalle y su historial. Esta acción no se puede deshacer.
+            detalle{hasNote ? ", su nota" : ""} y su historial. Esta acción no se
+            puede deshacer.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

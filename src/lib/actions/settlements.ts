@@ -4114,13 +4114,16 @@ export async function listSettlementAudit(
     .filter(...ownerFilter(ownerScope))
     .maybeSingle();
   if (!s) return [];
-  const { data, error } = await admin
+  let q = admin
     .from("settlement_audit")
     .select(
       "id, settlement_id, action, actor_user_id, actor_name, changes, side_effects, occurred_at, undone_at",
     )
     .eq("organization_id", organization.id)
-    .eq("settlement_id", id)
+    .eq("settlement_id", id);
+  // Las notas (087) son del equipo: un propietario no las ve ni por el historial.
+  if (ownerScope) q = q.neq("action", "note");
+  const { data, error } = await q
     .order("occurred_at", { ascending: false })
     .limit(50);
   if (error) throw new Error(error.message);
@@ -4695,7 +4698,7 @@ async function loadPeriodRevertCandidates(
     owner: { full_name: string } | null;
   }>;
   const ids = rows.map((r) => r.id);
-  const [withManualLines, withEdits] = await Promise.all([
+  const [withManualLines, withEdits, withNote] = await Promise.all([
     settlementIdsWithRows(ids, (chunk, from, to) =>
       admin
         .from("settlement_lines")
@@ -4706,13 +4709,22 @@ async function loadPeriodRevertCandidates(
         .range(from, to),
     ),
     // Regenerar no es trabajo de una persona: es lo mismo que vuelve a hacer el botón.
+    // La nota se mira aparte, por si sigue estando: anotar y borrar no es editar.
     settlementIdsWithRows(ids, (chunk, from, to) =>
       admin
         .from("settlement_audit")
         .select("settlement_id")
         .in("settlement_id", chunk)
-        .neq("action", "regenerate")
+        .not("action", "in", "(regenerate,note)")
         .order("id")
+        .range(from, to),
+    ),
+    settlementIdsWithRows(ids, (chunk, from, to) =>
+      admin
+        .from("settlement_notes")
+        .select("settlement_id")
+        .in("settlement_id", chunk)
+        .order("settlement_id")
         .range(from, to),
     ),
   ]);
@@ -4725,6 +4737,7 @@ async function loadPeriodRevertCandidates(
     last_edited_by: r.last_edited_by,
     has_manual_lines: withManualLines.has(r.id),
     has_edits: withEdits.has(r.id),
+    has_note: withNote.has(r.id),
     net_payable: Number(r.net_payable),
     currency: r.currency,
     owner_name: r.owner?.full_name?.trim() || "Sin propietario",

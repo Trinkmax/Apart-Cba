@@ -22,6 +22,7 @@ import {
 import { PARTY_LABEL, totalsByCurrency } from "@/lib/cash/control";
 import { money } from "@/lib/tex/format";
 import { cn } from "@/lib/utils";
+import { SettlementNoteChip, SettlementNoteText } from "@/components/settlements/settlement-note";
 import { DebtFormDialog } from "./debt-form-dialog";
 import { SettleDialog } from "./settle-dialog";
 
@@ -181,6 +182,7 @@ export function DebtsView({ data }: { data: DebtsOverview }) {
         <SettleDialog
           title={settling.s.direction === "cobrar" ? `Cobrarle a ${settling.s.owner_name}` : `Pagarle a ${settling.s.owner_name}`}
           description={`Liquidación de ${settling.s.period}. Queda marcada como ${settling.s.direction === "cobrar" ? "cobrada" : "pagada"} y entra a Caja.`}
+          notice={settling.s.note ? <SettlementNoteText note={settling.s.note} /> : null}
           direction={settling.s.direction}
           currency={settling.s.currency}
           max={settling.s.amount}
@@ -277,6 +279,7 @@ function SettlementRow({ s, canAct, onSettle }: { s: SettlementDebt; canAct: boo
       title={s.owner_name}
       subtitle={`Liquidación de ${s.period} · ${s.status === "enviada" ? "enviada" : "revisada"}`}
       amount={money(s.amount, s.currency)}
+      extra={s.note ? <SettlementNoteChip note={s.note} className="sm:max-w-72" /> : null}
       actions={
         <>
           {canAct ? (
@@ -410,6 +413,8 @@ function CatchUpDialog({ items, accounts, onClose }: { items: SettlementDebt[]; 
   };
 
   const total = items.length;
+  // «No corresponde pagar» anotada en una vieja: que se lea antes de marcarlas todas.
+  const withNote = items.filter((s) => s.note);
   return (
     <Dialog open onOpenChange={(o) => !o && !running && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -421,6 +426,21 @@ function CatchUpDialog({ items, accounts, onClose }: { items: SettlementDebt[]; 
         </DialogHeader>
         {!finished ? (
           <div className="space-y-4">
+            {withNote.length ? (
+              <div className="space-y-2 rounded-lg border px-3 py-2.5">
+                <p className="text-sm font-medium">{withNote.length === 1 ? "Una tiene nota y también quedaría pagada:" : `${withNote.length} tienen nota y también quedarían pagadas:`}</p>
+                <ul className="max-h-40 space-y-2 overflow-y-auto">
+                  {withNote.map((s) => (
+                    <li key={s.id} className="space-y-1">
+                      <p className="truncate text-xs text-muted-foreground">
+                        {s.owner_name} · {s.period}
+                      </p>
+                      {s.note ? <SettlementNoteChip note={s.note} /> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {currencies.map((c) => {
               const options = startedAccounts.filter((a) => a.currency === c);
               return (

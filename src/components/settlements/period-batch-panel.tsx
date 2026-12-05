@@ -50,7 +50,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { todayYmdInTz } from "@/lib/dates";
 import { isPeriodUnfinished, lastClosedPeriod } from "@/lib/settlements/period-guard";
+import { noteMatches } from "@/lib/settlements/notes";
 import { PeriodRevertButton } from "./period-revert-button";
+import { SettlementNoteButton, SettlementNoteIcon, useSettlementNotes } from "./settlement-note";
 
 type PeriodSettlement = {
   id: string;
@@ -89,6 +91,7 @@ export function PeriodBatchPanel({
   canDelete: boolean;
 }) {
   const router = useRouter();
+  const notes = useSettlementNotes();
   const [pending, start] = useTransition();
   // Qué fila disparó la generación en curso (null = "Generar todas"): el
   // spinner va en ese botón; todos quedan deshabilitados mientras corre.
@@ -218,7 +221,11 @@ export function PeriodBatchPanel({
   // reflejando el período completo (según la moneda elegida).
   const q = query.trim().toLowerCase();
   const visible = q
-    ? scoped.filter((d) => d.owner.full_name.toLowerCase().includes(q))
+    ? scoped.filter(
+        (d) =>
+          d.owner.full_name.toLowerCase().includes(q) ||
+          (d.st !== null && noteMatches(notes?.[d.st.id], q)),
+      )
     : scoped;
 
   // Totales por moneda (no se pueden sumar monedas distintas).
@@ -350,6 +357,7 @@ export function PeriodBatchPanel({
       <div
         className={cn(
           "overflow-x-auto transition-opacity",
+          notes && "@container",
           navPending && "opacity-60 pointer-events-none",
         )}
         aria-busy={navPending}
@@ -385,18 +393,44 @@ export function PeriodBatchPanel({
                     st.status as keyof typeof SETTLEMENT_STATUS_META
                   ]
                 : null;
+              const cycleLabel = st ? describeSettlementPeriod(st) : null;
+              const owner = (
+                <>
+                  {d.owner.full_name}
+                  {cycleLabel && (
+                    <span className="ml-2 inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary align-middle">
+                      {cycleLabel}
+                    </span>
+                  )}
+                </>
+              );
               return (
-                <TableRow key={st ? st.id : `${d.owner.id}-none-${i}`} className="text-sm">
+                <TableRow key={st ? st.id : `${d.owner.id}-none-${i}`} className="group text-sm">
                   <TableCell className="font-medium">
-                    {d.owner.full_name}
-                    {(() => {
-                      const cycleLabel = st ? describeSettlementPeriod(st) : null;
-                      return cycleLabel ? (
-                        <span className="ml-2 inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary align-middle">
-                          {cycleLabel}
-                        </span>
-                      ) : null;
-                    })()}
+                    {notes && st && st.status !== "anulada" ? (
+                      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 @4xl:flex-nowrap @4xl:gap-x-4">
+                        <span className="@4xl:w-64 @4xl:shrink-0 @4xl:truncate">{owner}</span>
+                        <SettlementNoteIcon
+                          settlementId={st.id}
+                          ownerName={d.owner.full_name}
+                          className="@4xl:hidden"
+                        />
+                        <div
+                          className={
+                            notes[st.id]
+                              ? "w-full font-normal whitespace-normal @4xl:w-auto @4xl:flex-1"
+                              : "hidden font-normal @4xl:block"
+                          }
+                        >
+                          <SettlementNoteButton
+                            settlementId={st.id}
+                            ownerName={d.owner.full_name}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      owner
+                    )}
                   </TableCell>
                   <TableCell className="text-center tabular-nums text-muted-foreground">
                     {d.units}

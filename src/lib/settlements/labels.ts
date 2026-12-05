@@ -282,6 +282,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   regenerate: "Regenerada",
   undo: "Cambio deshecho",
   redo: "Cambio rehecho",
+  note: "Nota",
 };
 
 export const AUDIT_KIND_LABEL: Record<string, string> = {

@@ -10,6 +10,8 @@ import { can } from "@/lib/permissions";
 import { getOwnerScope } from "@/lib/auth/owner-scope";
 import { DEFAULT_ORG_TIMEZONE, todayYmdInTz, zonedTimeToUtc } from "@/lib/dates";
 import { formatPeriod } from "@/lib/settlements/labels";
+import { settlementNotesOn, type SettlementNote } from "@/lib/settlements/notes";
+import { loadSettlementNotes } from "@/lib/settlements/notes-server";
 import { compactDenominations, countTone, debtState, type DebtDirection, type DebtPartyKind, type DebtStatus } from "@/lib/cash/control";
 import type { CashAccount } from "@/lib/types/database";
 
@@ -339,6 +341,8 @@ export type SettlementDebt = {
   status: string;
   /** El período terminó antes de que arrancara el control: probablemente se saldó por fuera. */
   before_start: boolean;
+  /** Lo que anotó el equipo en Liquidaciones («No corresponde pagar»). */
+  note: SettlementNote | null;
 };
 
 export type GuestDebt = {
@@ -374,7 +378,7 @@ export async function getDebtsOverview(): Promise<DebtsOverview> {
   if (!enabled || (await getOwnerScope()) || !can(role, "cash", "view")) return empty;
 
   const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
-  const [debtsRes, settlementsRes, guestsRes, ownersRes, accountsRes] = await Promise.all([
+  const [debtsRes, settlementsRes, guestsRes, ownersRes, accountsRes, notes] = await Promise.all([
     admin.from("cash_debts").select("*").eq("organization_id", organization.id).order("created_at", { ascending: false }).limit(500),
     admin
       .from("owner_settlements")
@@ -395,6 +399,7 @@ export async function getDebtsOverview(): Promise<DebtsOverview> {
       .limit(1000),
     admin.from("owners").select("id, full_name").eq("organization_id", organization.id).order("full_name").limit(1000),
     admin.from("cash_accounts").select("id, name, currency, opening_balance_at").eq("organization_id", organization.id).eq("active", true).order("display_order").order("name"),
+    settlementNotesOn(organization, role) ? loadSettlementNotes(organization) : null,
   ]);
 
   type DebtRow = { id: string; direction: DebtDirection; party_kind: DebtPartyKind; party_name: string; owner_id: string | null; booking_id: string | null; amount: number | string; currency: string; description: string | null; incurred_on: string; due_on: string | null; cancelled_at: string | null };
@@ -445,6 +450,7 @@ export async function getDebtsOverview(): Promise<DebtsOverview> {
       direction: net < 0 ? "cobrar" : "pagar",
       status: s.status,
       before_start: Boolean(oldCutoff && end < oldCutoff),
+      note: notes?.[s.id] ?? null,
     };
   });
 

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { sendSettlementToOwner } from "@/lib/actions/settlements";
+import { SettlementNoteReminder } from "./settlement-note";
 
 export function SendSettlementDialog({
   settlementId,
@@ -61,6 +62,8 @@ export function SendSettlementDialog({
             más un link de solo lectura.
           </DialogDescription>
         </DialogHeader>
+
+        <SettlementNoteReminder settlementId={settlementId} />
 
         {ownerEmail ? (
           <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm">

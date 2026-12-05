@@ -1789,7 +1789,8 @@ export function EditableSettlementStatement({
   const router = useRouter();
   const [pending, start] = useTransition();
 
-  const lastEdit = audit[0] ?? null;
+  // «Última edición» es la del documento: anotar algo al costado no lo cambia.
+  const lastEdit = audit.find((a) => a.action !== "note") ?? null;
   const editable = status !== "anulada";
 
   // Unidades del documento con su período del ciclo (074), en el orden del

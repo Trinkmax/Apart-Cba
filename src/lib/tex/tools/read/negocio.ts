@@ -7,11 +7,13 @@ import { getDashboardKPIs } from "@/lib/actions/kpis";
 import { getMonthlyResults } from "@/lib/actions/results";
 import { listSettlements } from "@/lib/actions/settlements";
 import { listOwners } from "@/lib/actions/owners";
+import { settlementNotesOn } from "@/lib/settlements/notes";
+import { loadSettlementNotes } from "@/lib/settlements/notes-server";
 import { defaultSettlementPeriod, isPeriodUnfinished } from "@/lib/settlements/period-guard";
 import { can } from "@/lib/permissions";
 import type { StatTile, TexCard } from "../../types";
 import { attempt, defineRead, hrefs, type ReadResult } from "../../tool";
-import { fold, money, moneyByCurrency, shortDate, sumByCurrency } from "../../format";
+import { clip, fold, money, moneyByCurrency, shortDate, sumByCurrency } from "../../format";
 import {
   SETTLEMENT_STATUS_LABEL,
   localYmd,
@@ -304,7 +306,11 @@ export const liquidaciones = defineRead({
       ownerId = hits[0].id;
     }
 
-    const r = await attempt(() => listSettlements({ year, month, ownerId }));
+    const notesOn = settlementNotesOn({ admin_enabled: ctx.org.adminEnabled }, ctx.role);
+    const [r, notes] = await Promise.all([
+      attempt(() => listSettlements({ year, month, ownerId })),
+      notesOn ? loadSettlementNotes(ctx.org) : null,
+    ]);
     if (!r.ok) return r;
     const rows = (r.value as unknown as SettlementRow[]).sort((a, b) =>
       (a.owner?.full_name ?? "").localeCompare(b.owner?.full_name ?? ""),
@@ -339,6 +345,8 @@ export const liquidaciones = defineRead({
           ...(num(s.net_payable) < 0 ? { a_cargo_del_propietario: true } : {}),
           ...(s.paid_at ? { pagada_el: localYmd(s.paid_at, ctx.org.timezone) } : {}),
           ...(s.origin === "manual" ? { cargada_a_mano: true } : {}),
+          // Lo que el equipo se anotó («No corresponde pagar»). No es para el propietario.
+          ...(notes?.[s.id] ? { nota_interna: clip(notes[s.id].body, 300) } : {}),
         })),
         ...(rows.length === 0
           ? { nota: "No hay liquidaciones de ese mes. Se generan desde la pantalla Liquidaciones (Tex no las genera)." }
@@ -350,7 +358,8 @@ export const liquidaciones = defineRead({
         icon: "file",
         rows: rows.slice(0, 14).map((s) => ({
           title: s.owner?.full_name ?? "Sin propietario",
-          subtitle: num(s.net_payable) < 0 ? "A cargo del propietario" : undefined,
+          subtitle:
+            clip(notes?.[s.id]?.body, 90) ?? (num(s.net_payable) < 0 ? "A cargo del propietario" : undefined),
           badge: { label: SETTLEMENT_STATUS_LABEL[s.status] ?? s.status, tone: settlementStatusTone(s.status) },
           amount: { value: money(s.net_payable, s.currency), tone: num(s.net_payable) < 0 ? "warn" : undefined },
           href: hrefs.settlement(s.id),

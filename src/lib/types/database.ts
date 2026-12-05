@@ -864,7 +864,9 @@ export interface SettlementAuditEntry {
     | "payment_undo"
     | "regenerate"
     | "undo"
-    | "redo";
+    | "redo"
+    /** La nota interna (migración 087): no es parte del documento. */
+    | "note";
   actor_user_id: string | null;
   actor_name: string;
   changes: Record<string, { from: unknown; to: unknown } | unknown>;

@@ -8,7 +8,13 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { SettlementDeleteButton } from "@/components/settlements/settlement-delete-button";
+import {
+  SettlementNoteButton,
+  SettlementNoteIcon,
+  useSettlementNotes,
+} from "@/components/settlements/settlement-note";
 import { formatMoney, getInitials } from "@/lib/format";
+import { noteMatches } from "@/lib/settlements/notes";
 import {
   describeSettlementPeriod,
   formatPeriod,
@@ -22,11 +28,29 @@ import type {
   SettlementStatus,
 } from "@/lib/types/database";
 
-type SettlementWithOwner = OwnerSettlement & {
-  owner: Pick<Owner, "id" | "full_name" | "email" | "preferred_currency">;
-};
+/**
+ * Lo que necesita la lista de cada liquidación, y nada más: son cientos, y con
+ * notas se vuelven a mandar cada vez que se guarda una.
+ */
+export type SettlementListRow = Pick<
+  OwnerSettlement,
+  | "id"
+  | "period_year"
+  | "period_month"
+  | "period_index"
+  | "period_cycle"
+  | "unit_periods"
+  | "status"
+  | "origin"
+  | "currency"
+  | "net_payable"
+  | "paid_movement_id"
+> & { owner: Pick<Owner, "full_name"> };
 
-type StatusFilter = SettlementStatus | "all";
+/** "note" = las que tienen nota, en cualquier estado. */
+type StatusFilter = SettlementStatus | "all" | "note";
+
+const NOTE_FILTER_COLOR = "#d97706";
 
 const STATUS_ORDER: SettlementStatus[] = [
   "borrador",
@@ -47,14 +71,16 @@ interface MonthGroup {
   key: string;
   year: number;
   month: number;
-  items: SettlementWithOwner[];
+  items: SettlementListRow[];
 }
 
 interface Props {
-  settlements: SettlementWithOwner[];
+  settlements: SettlementListRow[];
 }
 
 export function SettlementsListClient({ settlements }: Props) {
+  // `null` = esta organización no usa notas (migración 087) y no cambia nada.
+  const notes = useSettlementNotes();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   // Plegados manuales por mes, atados a la "firma" del filtro (búsqueda +
@@ -74,10 +100,17 @@ export function SettlementsListClient({ settlements }: Props) {
     return counts;
   }, [settlements]);
 
+  const noteCount = useMemo(
+    () => (notes ? settlements.filter((s) => notes[s.id]).length : 0),
+    [settlements, notes],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return settlements.filter((s) => {
-      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (statusFilter === "note") {
+        if (!notes?.[s.id]) return false;
+      } else if (statusFilter !== "all" && s.status !== statusFilter) return false;
       if (!q) return true;
       const period = formatPeriod(s.period_year, s.period_month).toLowerCase();
       // Permite buscar "período 2", "2/3" o "por depto" además del mes.
@@ -91,10 +124,11 @@ export function SettlementsListClient({ settlements }: Props) {
         period.includes(q) ||
         cycle.includes(q) ||
         String(s.period_year).includes(q) ||
-        status.includes(q)
+        status.includes(q) ||
+        noteMatches(notes?.[s.id], q)
       );
     });
-  }, [settlements, query, statusFilter]);
+  }, [settlements, notes, query, statusFilter]);
 
   // Agrupá por mes preservando el orden — `filtered` ya viene ordenado
   // period_year DESC, period_month DESC desde `listSettlements`.
@@ -122,7 +156,7 @@ export function SettlementsListClient({ settlements }: Props) {
   const activeOverrides = overrides.sig === filterSig ? overrides.map : {};
 
   return (
-    <div className="space-y-3">
+    <div className={cn("space-y-3", notes && "@container")}>
       <div className="flex items-center gap-2 min-w-0">
         <div className="relative w-40 sm:w-56 shrink-0">
           <Search
@@ -147,6 +181,15 @@ export function SettlementsListClient({ settlements }: Props) {
             label="Todas"
             count={settlements.length}
           />
+          {(noteCount > 0 || statusFilter === "note") && (
+            <StatusChip
+              active={statusFilter === "note"}
+              onClick={() => setStatusFilter("note")}
+              label="Con nota"
+              count={noteCount}
+              color={NOTE_FILTER_COLOR}
+            />
+          )}
           {STATUS_ORDER.map((s) => {
             const count = statusCounts.get(s) ?? 0;
             if (count === 0) return null;
@@ -192,6 +235,7 @@ export function SettlementsListClient({ settlements }: Props) {
                 title={formatPeriod(g.year, g.month)}
                 count={g.items.length}
                 pending={pending}
+                withNote={notes ? g.items.filter((s) => notes[s.id]).length : 0}
                 open={open}
                 onToggle={() =>
                   setOverrides((prev) => {
@@ -217,6 +261,7 @@ function MonthSection({
   title,
   count,
   pending,
+  withNote,
   open,
   onToggle,
   items,
@@ -225,9 +270,10 @@ function MonthSection({
   title: string;
   count: number;
   pending: number;
+  withNote: number;
   open: boolean;
   onToggle: () => void;
-  items: SettlementWithOwner[];
+  items: SettlementListRow[];
 }) {
   const headerId = `${id}-header`;
   return (
@@ -259,10 +305,12 @@ function MonthSection({
               ` · ${pending} ${
                 pending === 1 ? "pendiente" : "pendientes"
               } de pago`}
+            {withNote > 0 && ` · ${withNote} con nota`}
           </span>
           <span className="sm:hidden">
             {count}
             {pending > 0 && ` · ${pending} pend.`}
+            {withNote > 0 && ` · ${withNote} con nota`}
           </span>
         </span>
       </button>
@@ -291,7 +339,9 @@ function MonthSection({
   );
 }
 
-function SettlementRow({ s }: { s: SettlementWithOwner }) {
+function SettlementRow({ s }: { s: SettlementListRow }) {
+  const notes = useSettlementNotes();
+  const note = notes?.[s.id];
   const meta =
     SETTLEMENT_STATUS_META[s.status as keyof typeof SETTLEMENT_STATUS_META];
   // Las filas ya están agrupadas por mes, así que acá alcanza con el período
@@ -301,92 +351,122 @@ function SettlementRow({ s }: { s: SettlementWithOwner }) {
   // Armada en blanco (073): se distingue de un vistazo porque no se regenera.
   const manual = s.origin === "manual";
   return (
-    <div className="flex items-center group hover:bg-accent/30 transition-colors">
+    // Toda la fila abre la liquidación: el link es el nombre y su `::after` la
+    // cubre entera. Así la nota y «Eliminar» quedan al lado del link, encima, y
+    // no adentro (un botón dentro de un link no es HTML válido).
+    <div
+      className={cn(
+        "group relative flex items-center gap-3 p-3 pr-2 transition-colors hover:bg-accent/30 sm:p-4 sm:pr-3",
+        // Angosto: la nota va en su renglón, debajo del nombre.
+        notes && "flex-wrap gap-y-2 @3xl:flex-nowrap",
+      )}
+    >
+      <Avatar className="size-9 sm:size-10 shrink-0">
+        <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
+          {getInitials(s.owner.full_name)}
+        </AvatarFallback>
+      </Avatar>
       <Link
         href={`/dashboard/liquidaciones/${s.id}`}
-        className="flex items-center gap-3 p-3 sm:p-4 flex-1 min-w-0"
+        className={cn(
+          "flex-1 min-w-0 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset",
+          // De ancho fijo, para que todas las notas arranquen en la misma línea.
+          notes && "@3xl:w-52 @3xl:flex-none @5xl:w-64",
+        )}
       >
-        <Avatar className="size-9 sm:size-10 shrink-0">
-          <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
-            {getInitials(s.owner.full_name)}
-          </AvatarFallback>
-        </Avatar>
-        <div className="flex-1 min-w-0">
-          <div className="font-medium text-sm truncate">
-            {s.owner.full_name}
-          </div>
-          {/* El badge de estado es sm:hidden: sin período cargado el wrapper
-              quedaría vacío en desktop, así que el margen sólo aplica cuando
-              hay algo que mostrar en ese breakpoint. */}
-          <div
-            className={cn(
-              "flex items-center gap-1.5 flex-wrap mt-1",
-              !cycleLabel && !manual && "sm:mt-0",
-            )}
-          >
-            <Badge
-              className="font-normal gap-1.5 sm:hidden text-[10px] h-4 px-1.5"
-              style={{
-                color: meta.color,
-                backgroundColor: meta.color + "15",
-                borderColor: meta.color + "30",
-              }}
-            >
-              <span
-                className="status-dot"
-                style={{ backgroundColor: meta.color }}
-              />
-              {meta.label}
-            </Badge>
-            {cycleLabel && (
-              <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                {cycleLabel}
-              </span>
-            )}
-            {manual && (
-              <span
-                className="inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                title="Armada a mano: no se regenera con las reservas del sistema"
-              >
-                A mano
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="text-right shrink-0">
-          <div className="text-[10px] sm:text-xs text-muted-foreground">
-            Neto
-          </div>
-          <div
-            className={cn(
-              "font-semibold tabular-nums text-sm sm:text-base",
-              s.net_payable >= 0
-                ? "text-emerald-600 dark:text-emerald-400"
-                : s.status === "pagada"
-                  ? "text-foreground" // cobrada: ya no se debe nada
-                  : "text-rose-600 dark:text-rose-400",
-            )}
-          >
-            {formatMoney(s.net_payable, s.currency)}
-          </div>
-        </div>
-        <Badge
-          className="hidden sm:inline-flex font-normal gap-1.5"
-          style={{
-            color: meta.color,
-            backgroundColor: meta.color + "15",
-            borderColor: meta.color + "30",
-          }}
+        <div className="font-medium text-sm truncate">{s.owner.full_name}</div>
+        {/* El badge de estado es sm:hidden: sin período cargado el wrapper
+            quedaría vacío en desktop, así que el margen sólo aplica cuando
+            hay algo que mostrar en ese breakpoint. */}
+        <div
+          className={cn(
+            "flex items-center gap-1.5 flex-wrap mt-1",
+            !cycleLabel && !manual && "sm:mt-0",
+          )}
         >
-          <span className="status-dot" style={{ backgroundColor: meta.color }} />
-          {meta.label}
-        </Badge>
-        <ChevronRight
-          size={16}
-          className="text-muted-foreground group-hover:text-foreground transition-colors shrink-0"
-        />
+          <Badge
+            className="font-normal gap-1.5 sm:hidden text-[10px] h-4 px-1.5"
+            style={{
+              color: meta.color,
+              backgroundColor: meta.color + "15",
+              borderColor: meta.color + "30",
+            }}
+          >
+            <span
+              className="status-dot"
+              style={{ backgroundColor: meta.color }}
+            />
+            {meta.label}
+          </Badge>
+          {cycleLabel && (
+            <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+              {cycleLabel}
+            </span>
+          )}
+          {manual && (
+            <span
+              // Encima del `::after` del link: si no, el `title` no aparece.
+              className="relative z-[1] inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+              title="Armada a mano: no se regenera con las reservas del sistema"
+            >
+              A mano
+            </span>
+          )}
+        </div>
       </Link>
-      <div className="pr-2 sm:pr-3 shrink-0">
+      {notes && (
+        <div
+          className={
+            note
+              ? "order-last w-full min-w-0 pl-12 sm:pl-13 @3xl:order-none @3xl:w-auto @3xl:flex-1 @3xl:pl-0"
+              : "hidden min-w-0 flex-1 @3xl:block"
+          }
+        >
+          <SettlementNoteButton settlementId={s.id} ownerName={s.owner.full_name} />
+        </div>
+      )}
+      <div className="text-right shrink-0">
+        <div className="text-[10px] sm:text-xs text-muted-foreground">Neto</div>
+        <div
+          className={cn(
+            "font-semibold tabular-nums text-sm sm:text-base",
+            s.net_payable >= 0
+              ? "text-emerald-600 dark:text-emerald-400"
+              : s.status === "pagada"
+                ? "text-foreground" // cobrada: ya no se debe nada
+                : "text-rose-600 dark:text-rose-400",
+          )}
+        >
+          {formatMoney(s.net_payable, s.currency)}
+        </div>
+      </div>
+      <Badge
+        className="hidden sm:inline-flex font-normal gap-1.5"
+        style={{
+          color: meta.color,
+          backgroundColor: meta.color + "15",
+          borderColor: meta.color + "30",
+        }}
+      >
+        <span className="status-dot" style={{ backgroundColor: meta.color }} />
+        {meta.label}
+      </Badge>
+      <ChevronRight
+        size={16}
+        className={cn(
+          "text-muted-foreground group-hover:text-foreground transition-colors shrink-0",
+          notes && "hidden @3xl:block",
+        )}
+      />
+      {/* Angosto, el ícono de la nota toma el lugar de la flecha. */}
+      {notes && (
+        <SettlementNoteIcon
+          settlementId={s.id}
+          ownerName={s.owner.full_name}
+          className="-mx-2 @3xl:hidden"
+        />
+      )}
+      <div className="relative z-10 sm:ml-1 shrink-0">
         <SettlementDeleteButton
           id={s.id}
           ownerName={s.owner.full_name}
@@ -397,6 +477,7 @@ function SettlementRow({ s }: { s: SettlementWithOwner }) {
             s.period_cycle,
           )}
           paid={s.status === "pagada" || !!s.paid_movement_id}
+          hasNote={Boolean(note)}
         />
       </div>
     </div>

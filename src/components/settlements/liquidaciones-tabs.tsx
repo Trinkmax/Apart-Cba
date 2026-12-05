@@ -9,8 +9,10 @@ import {
 } from "@/components/settlements/settlements-view-tabs";
 import { SettlementsListClient } from "@/components/settlements/settlements-list-client";
 import { PeriodBatchPanel } from "@/components/settlements/period-batch-panel";
+import { SettlementNotesProvider } from "@/components/settlements/settlement-note";
 import { SettlementsOnboarding } from "@/components/settlements/settlements-onboarding";
 import { formatPeriod } from "@/lib/settlements/labels";
+import type { SettlementNotes } from "@/lib/settlements/notes";
 
 /**
  * Wrapper cliente que unifica las dos vistas de liquidaciones en UNA sola ruta.
@@ -30,6 +32,7 @@ export function LiquidacionesTabs({
   month,
   currency,
   periodRows,
+  notes,
   canCreate,
   canDelete,
 }: {
@@ -41,6 +44,8 @@ export function LiquidacionesTabs({
   month: number;
   currency: string;
   periodRows: ComponentProps<typeof PeriodBatchPanel>["rows"];
+  /** `null` = sin notas (ver `settlementNotesOn`). Las comparten las dos vistas. */
+  notes: SettlementNotes | null;
   canCreate: boolean;
   canDelete: boolean;
 }) {
@@ -63,6 +68,7 @@ export function LiquidacionesTabs({
   }
 
   return (
+    <SettlementNotesProvider notes={notes}>
     <div className="space-y-4 sm:space-y-5 md:space-y-6">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
@@ -99,5 +105,6 @@ export function LiquidacionesTabs({
         />
       )}
     </div>
+    </SettlementNotesProvider>
   );
 }

@@ -19,6 +19,12 @@ import {
   hasUnitPeriods,
   SETTLEMENT_STATUS_META,
 } from "@/lib/settlements/labels";
+import { settlementNotesOn } from "@/lib/settlements/notes";
+import { loadSettlementNotes } from "@/lib/settlements/notes-server";
+import {
+  SettlementDetailNote,
+  SettlementNotesProvider,
+} from "@/components/settlements/settlement-note";
 import { SettlementStatement } from "@/components/settlements/settlement-statement";
 import { EditableSettlementStatement } from "@/components/settlements/editable-settlement-statement";
 import { SettlementActions } from "@/components/settlements/settlement-actions";
@@ -64,6 +70,7 @@ export default async function SettlementDetailPage({
     periodSuggestion,
     undoState,
     drift,
+    notes,
   ] = await Promise.all([
     getOrganizationBranding(),
     listAccounts(),
@@ -79,6 +86,9 @@ export default async function SettlementDetailPage({
     getSettlementUndoState(id),
     // Reservas que cambiaron después de armar su fila (vacío si no puede editar).
     listSettlementBookingDrift(id),
+    settlementNotesOn(organization, role) && settlement.status !== "anulada"
+      ? loadSettlementNotes(organization, id)
+      : null,
   ]);
 
   const canCreate = can(role, "settlements", "create");
@@ -91,6 +101,7 @@ export default async function SettlementDetailPage({
   const model = buildStatementModel(statementInput);
 
   return (
+    <SettlementNotesProvider notes={notes}>
     <div className="page-x page-y max-w-5xl mx-auto space-y-4 sm:space-y-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Link
@@ -99,6 +110,10 @@ export default async function SettlementDetailPage({
         >
           <ArrowLeft size={14} /> Liquidaciones
         </Link>
+        <SettlementDetailNote
+          settlementId={settlement.id}
+          ownerName={settlement.owner.full_name}
+        />
       </div>
 
       <SettlementActions
@@ -278,5 +293,6 @@ export default async function SettlementDetailPage({
         <SettlementStatement model={model} />
       )}
     </div>
+    </SettlementNotesProvider>
   );
 }

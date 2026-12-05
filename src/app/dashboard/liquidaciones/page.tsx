@@ -7,13 +7,11 @@ import { listOwners } from "@/lib/actions/owners";
 import { getCurrentOrg } from "@/lib/actions/org";
 import { can } from "@/lib/permissions";
 import { DEFAULT_ORG_TIMEZONE, todayYmdInTz } from "@/lib/dates";
+import { settlementNotesOn, sortByMonthAndOwner } from "@/lib/settlements/notes";
+import { loadSettlementNotes } from "@/lib/settlements/notes-server";
 import { defaultSettlementPeriod } from "@/lib/settlements/period-guard";
 import { LiquidacionesTabs } from "@/components/settlements/liquidaciones-tabs";
-import type { OwnerSettlement, Owner } from "@/lib/types/database";
-
-type SettlementWithOwner = OwnerSettlement & {
-  owner: Pick<Owner, "id" | "full_name" | "email" | "preferred_currency">;
-};
+import type { SettlementListRow } from "@/components/settlements/settlements-list-client";
 
 export default async function LiquidacionesPage({
   searchParams,
@@ -39,16 +37,32 @@ export default async function LiquidacionesPage({
   const currency = sp.currency || "all";
   const initialTab = sp.tab === "periodo" ? "periodo" : "propietario";
 
-  // Los tres fetches son independientes → en paralelo, la latencia total es la
-  // del más lento (no la suma). Ambas vistas quedan listas en el cliente, así
+  // Los fetches son independientes → en paralelo, la latencia total es la del
+  // más lento (no la suma). Ambas vistas quedan listas en el cliente, así
   // alternar tabs no vuelve a pegarle al server.
-  const [settlements, owners, periodData] = await Promise.all([
+  const notesOn = settlementNotesOn(organization, role);
+  const [settlements, owners, periodData, notes] = await Promise.all([
     listSettlements(),
     listOwners(),
     listOwnersForPeriod(year, month),
+    notesOn ? loadSettlementNotes(organization) : null,
   ]);
 
-  const ss = settlements as SettlementWithOwner[];
+  const rows = (settlements as SettlementListRow[]).map((s) => ({
+    id: s.id,
+    period_year: s.period_year,
+    period_month: s.period_month,
+    period_index: s.period_index,
+    period_cycle: s.period_cycle,
+    unit_periods: s.unit_periods,
+    status: s.status,
+    origin: s.origin,
+    currency: s.currency,
+    net_payable: s.net_payable,
+    paid_movement_id: s.paid_movement_id,
+    owner: { full_name: s.owner.full_name },
+  }));
+  const ss = notesOn ? sortByMonthAndOwner(rows) : rows;
   const pendientes = ss.filter((s) =>
     ["borrador", "revisada", "enviada"].includes(s.status),
   ).length;
@@ -78,6 +92,7 @@ export default async function LiquidacionesPage({
         month={month}
         currency={currency}
         periodRows={periodRows}
+        notes={notes}
         canCreate={canCreate}
         canDelete={canDelete}
       />

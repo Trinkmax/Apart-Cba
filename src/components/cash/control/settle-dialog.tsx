@@ -20,6 +20,7 @@ export type SettleAccount = { id: string; name: string; currency: string; openin
 export function SettleDialog({
   title,
   description,
+  notice,
   direction,
   currency,
   max,
@@ -32,6 +33,8 @@ export function SettleDialog({
 }: {
   title: string;
   description: string;
+  /** Algo que hay que leer antes de registrar (la nota de la liquidación). */
+  notice?: React.ReactNode;
   direction: "cobrar" | "pagar";
   currency: string;
   max: number;
@@ -75,6 +78,7 @@ export function SettleDialog({
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
+          {notice}
 
           {usable.length === 0 ? (
             <p className="rounded-lg bg-amber-500/10 px-3 py-2.5 text-sm text-amber-800 dark:text-amber-300">No hay ninguna cuenta de Caja en {currency}. Creala primero en Caja.</p>
