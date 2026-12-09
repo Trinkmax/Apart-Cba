@@ -9,6 +9,7 @@ import { runTexTurn, texClient, TEX_MODEL } from "@/lib/tex/agent";
 import { buildToolContext, turnContext } from "@/lib/tex/context";
 import { encodeEvent } from "@/lib/tex/ndjson";
 import { toolsForRole } from "@/lib/tex/registry";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 import {
   appendMessages,
   createProposal,
@@ -114,14 +115,16 @@ export async function POST(req: NextRequest) {
     return jsonError(500, "upstream", "No pude abrir la conversación. Probá de nuevo.");
   }
 
+  const financeAccess = await financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: Boolean(organization.admin_enabled) });
   const ctx = buildToolContext({
     organization,
     role,
     userId: session.userId,
     profile: session.profile,
     conversationId: conv.id,
+    financeAccess,
   });
-  const tools = toolsForRole(TEX_TOOLS, role, { admin: Boolean(organization.admin_enabled) });
+  const tools = toolsForRole(TEX_TOOLS, role, { admin: Boolean(organization.admin_enabled), finance: financeAccess });
   const userContent: BetaContentBlockParam[] = [
     { type: "text", text: turnContext(ctx, body.pathname) },
     { type: "text", text: body.message },

@@ -23,6 +23,7 @@ import { loadToday } from "@/lib/dashboard/today-data";
 import { firstNameOf, greetingFor, localClock, type Audience } from "@/lib/greeting/lines";
 import { formatDate } from "@/lib/format";
 import { todayYmdInTz, DEFAULT_ORG_TIMEZONE } from "@/lib/dates";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 
 /*
  * El Resumen (Hoy). En orden de lo que se mira a la mañana:
@@ -38,6 +39,11 @@ export default async function DashboardHome() {
   // getCurrentOrg y getSession están cacheados por request (React.cache).
   const [{ role, organization }, session] = await Promise.all([getCurrentOrg(), getSession()]);
   const canViewMoney = can(role, "payments", "view");
+  // Con Administración encendida, el resultado del mes es de Finanzas (088): por persona.
+  const canViewResult =
+    canViewMoney &&
+    (!organization.admin_enabled ||
+      (session ? await financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: true }).catch(() => false) : false));
   const canViewBookings = can(role, "bookings", "view");
   // "Completar datos" requiere editar reservas: sin esto sería un link muerto
   // para owner_view (que sólo tiene bookings.view).
@@ -187,15 +193,17 @@ export default async function DashboardHome() {
       {canViewMoney ? (
         <div className="grid gap-5 @4xl:grid-cols-3">
           <MoneyCard
-            className="@4xl:col-span-2"
+            className={canViewResult ? "@4xl:col-span-2" : "@4xl:col-span-3"}
             collected={kpis.finance.collected_30d_by_currency}
             reserved={kpis.finance.revenue_30d_by_currency}
             pending={kpis.finance.pending_payment_by_currency}
             daily={kpis.daily_revenue_30d}
           />
-          <Suspense fallback={<MonthResultSkeleton year={year} month={month} />}>
-            <MonthResultCard year={year} month={month} />
-          </Suspense>
+          {canViewResult ? (
+            <Suspense fallback={<MonthResultSkeleton year={year} month={month} />}>
+              <MonthResultCard year={year} month={month} />
+            </Suspense>
+          ) : null}
         </div>
       ) : null}
 

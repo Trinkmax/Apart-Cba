@@ -109,7 +109,7 @@ export const abrirPantalla = defineRead({
   resource: "*",
   action: "view",
   async run(input, ctx) {
-    const screens = reachableScreens({ role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled });
+    const screens = reachableScreens({ role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled, financeAccess: ctx.financeAccess });
     const qWords = words(input.pantalla);
     const ranked = screens
       .map((s) => ({ s, score: score(s, qWords) }))

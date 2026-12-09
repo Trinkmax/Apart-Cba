@@ -8,6 +8,7 @@ import { MoreSheet } from "./more-sheet";
 import { mobileTabs, routeMeta, type ShellContext, type TabId } from "./routes";
 import { recordNavigation, useShellPathname } from "./shell-store";
 import { TexOrb } from "./tex-orb";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /*
  * El shell del celular (nov-2026): la barra de pestañas flotante + el círculo
@@ -37,9 +38,10 @@ export type MobileShellProps = {
 
 export function MobileShell(p: MobileShellProps) {
   const pathname = useShellPathname();
+  const financeAccess = useFinanceAccess();
   const ctx = React.useMemo<ShellContext>(
-    () => ({ role: p.role, rentalsEnabled: p.rentalsEnabled, adminEnabled: p.adminEnabled }),
-    [p.role, p.rentalsEnabled, p.adminEnabled],
+    () => ({ role: p.role, rentalsEnabled: p.rentalsEnabled, adminEnabled: p.adminEnabled, financeAccess }),
+    [p.role, p.rentalsEnabled, p.adminEnabled, financeAccess],
   );
   const tabs = React.useMemo(() => mobileTabs(ctx), [ctx]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);

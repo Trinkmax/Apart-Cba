@@ -19,6 +19,7 @@ export function buildToolContext(opts: {
   userId: string;
   profile: Pick<UserProfile, "full_name">;
   conversationId: string;
+  financeAccess?: boolean;
 }): ToolContext {
   const tz = opts.organization.timezone || DEFAULT_ORG_TIMEZONE;
   return {
@@ -36,6 +37,7 @@ export function buildToolContext(opts: {
       firstName: firstNameOf(opts.profile.full_name),
     },
     role: opts.role,
+    financeAccess: Boolean(opts.financeAccess),
     today: todayYmdInTz(tz),
     tomorrow: tomorrowYmdInTz(tz),
     conversationId: opts.conversationId,
@@ -52,7 +54,7 @@ export function turnContext(ctx: ToolContext, pathname: string | null | undefine
   }).format(new Date());
   let screen: string | null = null;
   if (pathname && pathname.startsWith("/")) {
-    const meta = routeMeta(pathname, { role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled });
+    const meta = routeMeta(pathname, { role: ctx.role, rentalsEnabled: ctx.org.rentalsEnabled, adminEnabled: ctx.org.adminEnabled, financeAccess: ctx.financeAccess });
     screen = `${meta.title} (${pathname.slice(0, 120)})`;
   }
   return contextBlock({

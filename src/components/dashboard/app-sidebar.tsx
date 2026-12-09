@@ -24,6 +24,7 @@ import { desktopNav, routeMeta, type ShellContext } from "@/components/mobile/ro
 import { useShellPathname } from "@/components/mobile/shell-store";
 import { SidebarOrgHeader } from "./sidebar-org-header";
 import { SidebarTexCard } from "./sidebar-tex-card";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /*
  * El sidebar de la compu (nov-2026), con la misma estructura que el celular:
@@ -49,9 +50,10 @@ interface AppSidebarProps {
 
 export function AppSidebar({ currentOrg, currentRole, memberships, pendingRequests = 0 }: AppSidebarProps) {
   const pathname = useShellPathname();
+  const financeAccess = useFinanceAccess();
   const ctx = React.useMemo<ShellContext>(
-    () => ({ role: currentRole, rentalsEnabled: currentOrg.rentals_enabled, adminEnabled: currentOrg.admin_enabled }),
-    [currentRole, currentOrg.rentals_enabled, currentOrg.admin_enabled],
+    () => ({ role: currentRole, rentalsEnabled: currentOrg.rentals_enabled, adminEnabled: currentOrg.admin_enabled, financeAccess }),
+    [currentRole, currentOrg.rentals_enabled, currentOrg.admin_enabled, financeAccess],
   );
   const nav = React.useMemo(() => desktopNav(ctx), [ctx]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);

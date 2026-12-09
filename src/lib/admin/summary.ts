@@ -29,6 +29,12 @@ export type ExpenseRow = {
   document_id: string | null;
   /** Lo maneja otro módulo (Alquileres, un ticket): se edita desde ahí. */
   managed_by: "alquileres" | "ticket" | null;
+  /** Quién puso la etiqueta (088): una persona, Tex (o su regla), el comprobante o el gasto fijo. */
+  label_source?: "persona" | "tex" | "regla" | "comprobante" | "fijo" | null;
+  /** Por qué la eligió Tex (cuando la eligió Tex). */
+  label_reason?: string | null;
+  /** Tex tiene una duda sobre este gasto. */
+  label_doubt?: boolean;
 };
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;

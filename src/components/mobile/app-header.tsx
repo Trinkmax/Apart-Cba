@@ -11,6 +11,7 @@ import { LiveIndicator } from "@/components/realtime/live-indicator";
 import type { Notification, UserRole } from "@/lib/types/database";
 import { routeMeta, screenTitle, type ScreenLink, type ShellContext } from "./routes";
 import { usePreviousScreen, useShellPathname } from "./shell-store";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /*
  * La barra de arriba del celular (nov-2026), a la manera de iOS:
@@ -36,7 +37,8 @@ export type AppHeaderProps = {
 
 export function AppHeader({ role, rentalsEnabled, adminEnabled, notifications, unreadCount, subtabBadges }: AppHeaderProps) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
+  const financeAccess = useFinanceAccess();
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled, financeAccess }), [role, rentalsEnabled, adminEnabled, financeAccess]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const ref = React.useRef<HTMLElement>(null);
   const [scrolled, setScrolled] = React.useState(false);

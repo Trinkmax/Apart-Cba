@@ -152,6 +152,8 @@ export const resultadosDelMes = defineRead({
   }),
   resource: "payments",
   action: "view",
+  // Con Administración encendida, el resultado es de Finanzas: sólo quien tiene acceso (088).
+  financeGated: true,
   async run(input, ctx) {
     const year = input.anio ?? Number(ctx.today.slice(0, 4));
     const month = input.mes ?? Number(ctx.today.slice(5, 7));

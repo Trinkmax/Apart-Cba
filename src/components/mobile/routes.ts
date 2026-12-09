@@ -76,6 +76,10 @@ export type ScreenLink = {
   resource?: Resource | "*";
   /** Módulo que se enciende por organización. */
   module?: "rentals" | "admin";
+  /** Finanzas (088): sólo las personas con acceso (por persona, no por rol). */
+  finance?: boolean;
+  /** Con ese módulo encendido, la pantalla vive en otro lado (Resultados → Finanzas). */
+  hiddenWithModule?: "admin";
   /** Sólo admin/recepción (Configuración). */
   adminOnly?: boolean;
   /** Palabras extra para el buscador de «Más». */
@@ -91,6 +95,8 @@ export type ShellContext = {
   rentalsEnabled: boolean;
   /** Módulo Administración (gastos, comprobantes, ARCA, Mercado Pago). Migración 084. */
   adminEnabled?: boolean;
+  /** ¿La persona ve Finanzas? (088: por persona). Sin el dato, no la ve. */
+  financeAccess?: boolean;
 };
 
 export type RouteMeta = {
@@ -219,7 +225,19 @@ const S = {
     label: "Resultados",
     icon: "resultados",
     resource: "payments",
+    // Con Administración encendida, el resultado vive en Finanzas (y lo ven sólo las personas con acceso).
+    hiddenWithModule: "admin",
     keywords: "ventas comisiones ganancia mes",
+  },
+  finanzas: {
+    id: "finanzas",
+    href: "/dashboard/administracion/finanzas",
+    label: "Finanzas",
+    icon: "resultados",
+    resource: "administracion",
+    module: "admin",
+    finance: true,
+    keywords: "resultados ganancia ganamos perdimos gastos fijos sueldos aguinaldo equilibrio comisiones",
   },
   liquidaciones: {
     id: "liquidaciones",
@@ -261,7 +279,7 @@ const S = {
     icon: "administracion",
     resource: "administracion",
     module: "admin",
-    keywords: "gastos comprobantes facturas boletas proveedores arca afip mercado pago conciliación impuestos sociedad",
+    keywords: "gastos etiquetas comprobantes facturas boletas proveedores arca afip mercado pago conciliación impuestos sociedad",
   },
   canales: {
     id: "canales",
@@ -349,7 +367,7 @@ const STAFF_TABS: readonly MobileTab[] = [
     label: "Caja",
     icon: "caja",
     resource: "cash",
-    subtabs: [S.caja, S.arqueo, S.deudas, S.resultados, S.liquidaciones, S.propietarios],
+    subtabs: [S.caja, S.arqueo, S.deudas, S.resultados, S.finanzas, S.liquidaciones, S.propietarios],
   },
 ];
 
@@ -389,6 +407,8 @@ const MORE_TAB: MobileTab = { id: "mas", href: "#mas", label: "Más", icon: "mas
 export function isAllowed(link: ScreenLink, ctx: ShellContext): boolean {
   if (link.module === "rentals" && !ctx.rentalsEnabled) return false;
   if (link.module === "admin" && !ctx.adminEnabled) return false;
+  if (link.hiddenWithModule === "admin" && ctx.adminEnabled) return false;
+  if (link.finance && !(ctx.adminEnabled && ctx.financeAccess)) return false;
   if (link.adminOnly && !isAdminLevel(ctx.role)) return false;
   if (link.resource && link.resource !== "*" && !can(ctx.role, link.resource, "view")) return false;
   // El propietario sólo ve las pantallas de su lista blanca.
@@ -536,6 +556,9 @@ const SUB_TITLES: Array<[RegExp, string]> = [
   [/^\/dashboard\/alquileres\/cobranzas$/, "Cobranzas"],
   [/^\/dashboard\/alquileres\/comprobantes$/, "Comprobantes"],
   [/^\/dashboard\/alquileres\/ajustes$/, "Ajustes"],
+  [/^\/dashboard\/administracion\/finanzas\/fijos$/, "Gastos fijos"],
+  [/^\/dashboard\/administracion\/finanzas\/sueldos$/, "Sueldos"],
+  [/^\/dashboard\/administracion\/etiquetas$/, "Etiquetas"],
   [/^\/dashboard\/administracion\/gastos$/, "Gastos"],
   [/^\/dashboard\/administracion\/comprobantes$/, "Comprobantes"],
   [/^\/dashboard\/administracion\/cuentas$/, "Cuentas"],

@@ -28,6 +28,7 @@ import { TexCardView } from "./tex-cards";
 import { TexMarkdown } from "./tex-markdown";
 import { TexProposal } from "./tex-proposal";
 import { useTexChat, type ChatMessage, type LivePart } from "./use-tex-chat";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /**
  * Un comprobante mandado por el chat viaja como una marca al final del
@@ -53,12 +54,15 @@ function isPhone() {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
 }
 
-function suggestionsFor(pathname: string, role: UserRole, rentalsEnabled: boolean, adminEnabled: boolean): string[] {
+function suggestionsFor(pathname: string, role: UserRole, rentalsEnabled: boolean, adminEnabled: boolean, financeAccess = false): string[] {
   if (role === "limpieza") return ["¿Qué tengo que limpiar hoy?", "¿Quién entra hoy?", "Marcá limpia una unidad"];
   if (role === "mantenimiento") return ["¿Qué tickets tengo abiertos?", "Creá un ticket", "¿Quién entra hoy?"];
-  const meta = routeMeta(pathname, { role, rentalsEnabled, adminEnabled });
+  const meta = routeMeta(pathname, { role, rentalsEnabled, adminEnabled, financeAccess });
+  if (adminEnabled && financeAccess && pathname.startsWith("/dashboard/administracion/finanzas")) {
+    return ["¿Cuánto ganamos este mes?", "¿Qué fijos y sueldos faltan pagar?", "¿Cubrimos los fijos?", "¿Qué gasto subió más?"];
+  }
   if (adminEnabled && pathname.startsWith("/dashboard/administracion")) {
-    return ["¿En qué gastamos este mes?", "¿Qué comprobantes faltan revisar?", "¿Cómo viene la conciliación?", "Cargá un gasto"];
+    return ["¿En qué gastamos este mes?", "¿Qué no supiste etiquetar?", "¿Qué comprobantes faltan revisar?", "Cargá un gasto"];
   }
   if (meta.tab === "reservas") {
     return ["¿Qué hay libre este finde?", "¿Quién entra esta semana?", "Solicitudes sin responder", "Cargá una reserva"];
@@ -83,6 +87,7 @@ export function TexSheet({
   const tex = useTexState();
   const chat = useTexChat();
   const pathname = useShellPathname();
+  const financeAccess = useFinanceAccess();
   const mounted = useMounted();
   // La fase de la animación se ajusta EN el render cuando cambia `open` (el
   // patrón de React para derivar estado de una prop); los timers la avanzan.
@@ -285,7 +290,7 @@ export function TexSheet({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : empty ? (
-          <Welcome firstName={firstName} suggestions={suggestionsFor(pathname, role, rentalsEnabled, adminEnabled)} onPick={submit} />
+          <Welcome firstName={firstName} suggestions={suggestionsFor(pathname, role, rentalsEnabled, adminEnabled, financeAccess)} onPick={submit} />
         ) : (
           <div className="mx-auto max-w-2xl space-y-5">
             {chat.messages.map((m, i) => (

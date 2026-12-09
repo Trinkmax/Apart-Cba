@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { ArrowRight, CalendarX2, ChevronDown, PieChart, Settings2 } from "lucide-react";
 import { getCurrentOrg } from "@/lib/actions/org";
 import { getMonthlyResults } from "@/lib/actions/results";
+import { requireSession } from "@/lib/actions/auth";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 import { can } from "@/lib/permissions";
 import { formatPeriod } from "@/lib/settlements/labels";
 import { todayYmdInTz, DEFAULT_ORG_TIMEZONE } from "@/lib/dates";
@@ -58,6 +60,14 @@ export default async function ResultadosPage({
   // alcanza (owner_view lo tiene para SUS liquidaciones y acá se ven todas).
   if (!can(role, "payments", "view")) {
     redirect("/dashboard");
+  }
+  // Con Administración encendida, el resultado es de Finanzas (088): lo ven
+  // sólo las personas con acceso. Esta pantalla queda como el detalle reserva
+  // por reserva al que se llega desde Finanzas.
+  if (organization.admin_enabled) {
+    const session = await requireSession();
+    const allowed = await financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: true });
+    if (!allowed) redirect("/dashboard");
   }
 
   const sp = await searchParams;

@@ -24,6 +24,8 @@ export type ToolContext = {
   org: { id: string; name: string; timezone: string; currency: string; rentalsEnabled: boolean; adminEnabled: boolean };
   user: { id: string; name: string; firstName: string };
   role: UserRole;
+  /** ¿La persona ve Finanzas? (088: por persona, no por rol). */
+  financeAccess: boolean;
   /** Hoy y mañana en la zona horaria de la organización (`YYYY-MM-DD`). */
   today: string;
   tomorrow: string;
@@ -84,6 +86,10 @@ type BaseTool<I> = {
   module?: "admin";
   /** Deja de ofrecerse cuando ese módulo está encendido (lo reemplaza una herramienta del módulo). */
   hiddenWithModule?: "admin";
+  /** Finanzas (088): sólo para las personas con acceso a Finanzas. */
+  finance?: boolean;
+  /** Con Administración encendida, sólo para las personas con acceso a Finanzas (el resultado de las reservas). */
+  financeGated?: boolean;
 };
 
 export type ReadTool<I = unknown> = BaseTool<I> & {

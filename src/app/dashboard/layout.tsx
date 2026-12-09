@@ -17,6 +17,8 @@ import { PATHNAME_HEADER, isPathAllowedForOwner } from "@/lib/auth/route-access"
 import { AppHeader } from "@/components/mobile/app-header";
 import { MobileShell } from "@/components/mobile/mobile-shell";
 import { firstNameOf } from "@/lib/tex/names";
+import { FinanceAccessProvider } from "@/components/mobile/finance-access-context";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 
 // Techo de wall-clock para todo /dashboard/* (páginas y sus Server Actions;
 // una page puede pisarlo exportando un valor mayor). Sin esto, el default de
@@ -53,16 +55,19 @@ export default async function DashboardLayout({
 
   // Cancelaciones que una OTA propuso y todavía nadie resolvió. Ninguna reserva
   // se cancela sola: hasta que alguien decida, siguen vivas y ocupando fechas.
-  const [pendingCancellations, pendingRequests] = await Promise.all([
+  const [pendingCancellations, pendingRequests, financeAccess] = await Promise.all([
     listPendingCancellations(),
     // El contador del sidebar: una solicitud del marketplace que nadie ve es la
     // ventana en la que se vende dos veces la misma fecha.
     can(role, "bookings", "view") && role !== "owner_view"
       ? countPendingRequestsForOrg().catch(() => 0)
       : Promise.resolve(0),
+    // Finanzas (088): por persona. Sin Administración ni se consulta.
+    financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: Boolean(organization.admin_enabled) }).catch(() => false),
   ]);
 
   return (
+    <FinanceAccessProvider value={financeAccess}>
     <BookingStatusColorsProvider override={organization.booking_status_colors}>
       {/* Capa en vivo: un solo WebSocket para todo el dashboard. Va por fuera
           de las páginas para que la conexión sobreviva a la navegación y a los
@@ -141,5 +146,6 @@ export default async function DashboardLayout({
         />
       </LiveProvider>
     </BookingStatusColorsProvider>
+    </FinanceAccessProvider>
   );
 }

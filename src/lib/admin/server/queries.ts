@@ -11,6 +11,8 @@ import { num } from "../types";
 import type { AdminCtx } from "./access";
 import { DOC_COLUMNS } from "./documents";
 import { loadAccounts, loadBalances, loadCategories, loadEntities, loadSuppliers } from "./ledger";
+import { periodStatus } from "../finance/recurring";
+import { loadRecurring, loadRecurringPayments } from "./recurring";
 
 /** Las fuentes que una persona sube (lo importado de ARCA va aparte: no es «bandeja»). */
 export const UPLOADED_SOURCES = ["archivo", "camara", "qr", "manual", "tex"] as const;
@@ -65,10 +67,15 @@ export async function loadExpenses(
   const supById = new Map(suppliers.map((s) => [s.id, s]));
 
   const docByMovement = new Map<string, string>();
+  const labelBy = new Map<string, { status: string; source: string | null; reason: string | null }>();
   for (let i = 0; i < rows.length; i += 300) {
     const ids = rows.slice(i, i + 300).map((r) => r.id);
-    const { data } = await ctx.admin.from("admin_documents").select("id, movement_id").eq("organization_id", ctx.orgId).neq("status", "descartado").in("movement_id", ids);
+    const [{ data }, labels] = await Promise.all([
+      ctx.admin.from("admin_documents").select("id, movement_id").eq("organization_id", ctx.orgId).neq("status", "descartado").in("movement_id", ids),
+      ctx.admin.from("admin_movement_labels").select("movement_id, status, source, reason").eq("organization_id", ctx.orgId).in("movement_id", ids),
+    ]);
     for (const d of (data ?? []) as Array<{ id: string; movement_id: string | null }>) if (d.movement_id) docByMovement.set(d.movement_id, d.id);
+    for (const l of (labels.data ?? []) as Array<{ movement_id: string; status: string; source: string | null; reason: string | null }>) labelBy.set(l.movement_id, l);
   }
 
   return rows.map((r) => {
@@ -95,15 +102,19 @@ export async function loadExpenses(
       owner_name: r.owner?.full_name ?? null,
       document_id: docByMovement.get(r.id) ?? null,
       managed_by: r.ref_type?.startsWith("rental_") ? "alquileres" : r.ref_type === "ticket" ? "ticket" : null,
+      label_source: cat ? ((labelBy.get(r.id)?.source as ExpenseRow["label_source"]) ?? "persona") : null,
+      label_reason: cat ? (labelBy.get(r.id)?.reason ?? null) : null,
+      label_doubt: !cat && labelBy.get(r.id)?.status === "duda",
     };
   });
 }
 
 // ── Contadores de la barra de pestañas ───────────────────────────────────────
 
-export async function loadNavCounts(ctx: AdminCtx): Promise<AdminNavCounts> {
+export async function loadNavCounts(ctx: AdminCtx, opts: { finance?: boolean } = {}): Promise<AdminNavCounts> {
   const { fromIso, toIso } = monthRangeIso(ctx.today.slice(0, 7), ctx.tz);
-  const [docs, lines, uncategorized] = await Promise.all([
+  const month = ctx.today.slice(0, 7);
+  const [docs, lines, uncategorized, doubts, pendingFixed] = await Promise.all([
     ctx.admin
       .from("admin_documents")
       .select("id", { count: "exact", head: true })
@@ -121,8 +132,18 @@ export async function loadNavCounts(ctx: AdminCtx): Promise<AdminNavCounts> {
       .is("admin_category_id", null)
       .gte("occurred_at", fromIso)
       .lt("occurred_at", toIso),
+    ctx.admin.from("admin_movement_labels").select("movement_id", { count: "exact", head: true }).eq("organization_id", ctx.orgId).eq("status", "duda"),
+    opts.finance
+      ? Promise.all([loadRecurring(ctx), loadRecurringPayments(ctx, addMonths(month, -3), month)]).then(
+          ([items, payments]) =>
+            items.filter((r) => {
+              const s = periodStatus(r, month, payments, ctx.today);
+              return s.state === "pendiente" || s.state === "vencido" || s.state === "parcial";
+            }).length,
+        )
+      : Promise.resolve(0),
   ]);
-  return { comprobantes: docs.count ?? 0, conciliacion: lines.count ?? 0, gastos: uncategorized.count ?? 0 };
+  return { comprobantes: docs.count ?? 0, conciliacion: lines.count ?? 0, gastos: uncategorized.count ?? 0, dudas: doubts.count ?? 0, fijos: pendingFixed };
 }
 
 // ── Comprobantes ─────────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ function CategoryPicker({ categories, value, onPick, children }: { categories: C
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-0">
         <div className="border-b p-2">
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar rubro…" className="h-8" />
+          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar etiqueta…" className="h-8" />
         </div>
         <div className="max-h-72 overflow-y-auto p-1">
           {CATEGORY_GROUPS.map((g) => {
@@ -66,10 +66,10 @@ function CategoryPicker({ categories, value, onPick, children }: { categories: C
               </div>
             );
           })}
-          {filtered.length === 0 ? <p className="px-2 py-3 text-[12.5px] text-muted-foreground">Ningún rubro con ese nombre. Se crean en Ajustes.</p> : null}
+          {filtered.length === 0 ? <p className="px-2 py-3 text-[12.5px] text-muted-foreground">Ninguna etiqueta con ese nombre. Se crean en Etiquetas.</p> : null}
           {value ? (
             <button type="button" onClick={() => { onPick(null); setOpen(false); }} className="mt-1 w-full rounded-md border-t px-2 py-2 text-left text-[12.5px] text-muted-foreground hover:bg-muted">
-              Quitar el rubro
+              Quitar la etiqueta
             </button>
           ) : null}
         </div>
@@ -117,7 +117,7 @@ function NewExpenseDialog({ open, onOpenChange, categories, accounts, units, sup
       <DialogContent className="sm:max-w-[520px]">
         <DialogHeader>
           <DialogTitle>Cargar un gasto</DialogTitle>
-          <DialogDescription>Queda en Caja como un egreso, con su rubro. Si tenés el comprobante, mejor subilo en Comprobantes: se carga solo.</DialogDescription>
+          <DialogDescription>Queda en Caja como un egreso, con su etiqueta (si no la elegís, la pone Tex). Si tenés el comprobante, mejor subilo en Comprobantes: se carga solo.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
           <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-3">
@@ -132,13 +132,13 @@ function NewExpenseDialog({ open, onOpenChange, categories, accounts, units, sup
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>Rubro</Label>
+              <Label>Etiqueta</Label>
               <Select value={categoryId || NONE} onValueChange={(v) => setCategoryId(v === NONE ? "" : v)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="max-h-[320px]">
-                  <SelectItem value={NONE}>Sin rubro</SelectItem>
+                  <SelectItem value={NONE}>Que la ponga Tex</SelectItem>
                   {CATEGORY_GROUPS.map((g) => {
                     const items = categories.filter((c) => c.group_key === g && c.active);
                     if (!items.length) return null;
@@ -214,7 +214,7 @@ function NewExpenseDialog({ open, onOpenChange, categories, accounts, units, sup
   );
 }
 
-/** «Ordenar los que no tienen rubro»: se propone uno por la descripción y la persona tilda cuáles acepta. */
+/** «Ordenar los que no tienen etiqueta»: se propone una por la descripción y la persona tilda cuáles acepta. */
 function SuggestDialog({ open, onOpenChange, month, categories, today, onApplied }: { open: boolean; onOpenChange: (o: boolean) => void; month: string; categories: Category[]; today: string; onApplied: () => void }) {
   const [state, setState] = React.useState<{ proposals: CategoryProposal[]; without: number } | null>(null);
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
@@ -256,9 +256,9 @@ function SuggestDialog({ open, onOpenChange, month, categories, today, onApplied
       <DialogContent className="sm:max-w-[620px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Wand2 size={17} className="text-indigo-600" /> Ordenar los gastos sin rubro
+            <Wand2 size={17} className="text-indigo-600" /> Ordenar los gastos sin etiqueta
           </DialogTitle>
-          <DialogDescription>Miro la descripción de cada gasto de {monthLabel(month)} y propongo un rubro. Destildá los que no te cierren: no se guarda nada hasta que aceptes.</DialogDescription>
+          <DialogDescription>Miro la descripción de cada gasto de {monthLabel(month)} y propongo una etiqueta. Destildá los que no te cierren: no se guarda nada hasta que aceptes.</DialogDescription>
         </DialogHeader>
         {!state ? (
           <div className="flex h-32 items-center justify-center text-muted-foreground">
@@ -266,7 +266,7 @@ function SuggestDialog({ open, onOpenChange, month, categories, today, onApplied
           </div>
         ) : state.proposals.length === 0 ? (
           <p className="rounded-xl bg-muted px-3 py-4 text-[13px] text-muted-foreground">
-            {state.without === 0 ? "Todos los gastos del mes ya tienen rubro." : `Hay ${state.without} sin rubro, pero ninguna descripción alcanza para proponer uno. Elegilo a mano en cada gasto.`}
+            {state.without === 0 ? "Todos los gastos del mes ya tienen etiqueta." : `Hay ${state.without} sin etiqueta, pero ninguna descripción alcanza para proponer una. Elegila a mano o pedile a Tex en Etiquetas.`}
           </p>
         ) : (
           <>
@@ -325,7 +325,7 @@ function SuggestDialog({ open, onOpenChange, month, categories, today, onApplied
   );
 }
 
-/** Los gastos del mes, uno por uno: rubro con un toque, comprobante a la vista. */
+/** Los gastos del mes, uno por uno: etiqueta con un toque, comprobante a la vista. */
 export function ExpensesView({
   rows,
   month,
@@ -408,7 +408,7 @@ export function ExpensesView({
         });
       } else router.refresh();
     } catch (e) {
-      toastActionFailure(e, "No se pudo guardar el rubro");
+      toastActionFailure(e, "No se pudo guardar la etiqueta");
     } finally {
       setSavingId(null);
     }
@@ -428,7 +428,7 @@ export function ExpensesView({
 
   const tabs: Array<{ key: ViewKey; label: string }> = [
     { key: "todos", label: "Todos" },
-    { key: "sin_rubro", label: "Sin rubro" },
+    { key: "sin_rubro", label: "Sin etiqueta" },
     { key: "sin_comprobante", label: "Sin comprobante" },
     { key: "propietarios", label: "De propietarios" },
   ];
@@ -469,7 +469,7 @@ export function ExpensesView({
       {group ? (
         <button type="button" onClick={() => setGroup(null)} className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-[12.5px] font-medium">
           <span className="size-2 rounded-full" style={{ backgroundColor: group === "sin_rubro" ? "#d4d4d8" : GROUP_META[group as CategoryGroup]?.color }} />
-          {group === "sin_rubro" ? "Sin rubro" : GROUP_META[group as CategoryGroup]?.label} <span className="text-muted-foreground">✕</span>
+          {group === "sin_rubro" ? "Sin etiqueta" : GROUP_META[group as CategoryGroup]?.label} <span className="text-muted-foreground">✕</span>
         </button>
       ) : null}
 
@@ -493,10 +493,10 @@ export function ExpensesView({
                     editable && "hover:bg-muted",
                   )}
                   style={meta ? { color: meta.color, borderColor: `${meta.color}44`, backgroundColor: `${meta.color}12` } : undefined}
-                  title={editable ? "Cambiar el rubro" : r.managed_by ? "Se maneja desde su módulo" : undefined}
+                  title={r.label_reason && r.label_source !== "persona" ? `La puso Tex: ${r.label_reason}` : editable ? "Cambiar la etiqueta" : r.managed_by ? "Se maneja desde su módulo" : undefined}
                 >
-                  {savingId === r.id ? <Loader2 size={11} className="animate-spin" /> : null}
-                  <span className="truncate">{r.category_name ?? (editable ? "Elegir rubro" : CASH_CATEGORY_LABEL[r.cash_category as ExpenseCashCategory] ?? "Sin rubro")}</span>
+                  {savingId === r.id ? <Loader2 size={11} className="animate-spin" /> : r.category_id && r.label_source && r.label_source !== "persona" ? <Sparkles size={11} aria-label="La puso Tex" /> : null}
+                  <span className="truncate">{r.category_name ?? (r.label_doubt ? "Tex pregunta" : editable ? "Elegir etiqueta" : CASH_CATEGORY_LABEL[r.cash_category as ExpenseCashCategory] ?? "Sin etiqueta")}</span>
                 </button>
               );
               return (

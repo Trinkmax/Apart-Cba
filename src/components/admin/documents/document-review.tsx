@@ -617,13 +617,13 @@ function ReviewBody({
                   </div>
 
                   {doc.direction === "recibido" ? (
-                    <Field label="Rubro" hint={!form.category_id ? "Sin rubro no se sabe en qué se fue la plata." : undefined}>
+                    <Field label="Etiqueta" hint={!form.category_id ? "Sin etiqueta no se sabe en qué se fue la plata." : undefined}>
                       <Select value={form.category_id || NONE} onValueChange={(v) => set("category_id", v === NONE ? "" : v)}>
                         <SelectTrigger>
-                          <SelectValue placeholder="Elegí el rubro" />
+                          <SelectValue placeholder="Elegí la etiqueta" />
                         </SelectTrigger>
                         <SelectContent className="max-h-[320px]">
-                          <SelectItem value={NONE}>Sin rubro</SelectItem>
+                          <SelectItem value={NONE}>Sin etiqueta</SelectItem>
                           {grouped.map(({ g, items }) => (
                             <SelectGroup key={g}>
                               <SelectLabel className="text-[11px] uppercase tracking-wider">{GROUP_META[g].label}</SelectLabel>

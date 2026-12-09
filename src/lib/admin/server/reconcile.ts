@@ -394,7 +394,7 @@ export async function createFromLine(ctx: AdminCtx, lineId: string, input: Creat
     let category: AdminCategory | null = null;
     if (input.category_id) {
       category = (await loadCategories(ctx)).find((c) => c.id === input.category_id) ?? null;
-      if (!category) return { ok: false, error: "Ese rubro ya no existe.", field: "category_id" };
+      if (!category) return { ok: false, error: "Esa etiqueta ya no existe.", field: "category_id" };
     }
     const sup = await resolveSupplier(ctx, { name: input.supplier_name ?? null, categoryId: category?.id ?? null });
     if (!sup.ok) return sup;

@@ -32,6 +32,7 @@ import {
   type ResultsMode,
 } from "@/lib/finance/results-reconciliation";
 import { loadReconcileInput } from "@/lib/finance/results-loader";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 import type { BookingSource } from "@/lib/types/database";
 
 export type {
@@ -87,13 +88,17 @@ export async function getMonthlyResults(
   month: number,
   opts: { mode?: ResultsMode } = {},
 ): Promise<MonthlyResults> {
-  await requireSession();
+  const session = await requireSession();
   const { organization, role } = await getCurrentOrg();
   // Sólo quien ve la plata de la organización (admin/recepción). `settlements.view`
   // no alcanza: owner_view lo tiene para mirar SUS liquidaciones, y acá se ven
   // los números de todos los propietarios y la comisión de la administración.
   if (!can(role, "payments", "view")) {
     throw new Error("No tenés permiso para ver los resultados");
+  }
+  // Con Administración encendida, el resultado es de Finanzas (088): por persona.
+  if (organization.admin_enabled && !(await financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: true }))) {
+    throw new Error("Los resultados los ven sólo las personas con acceso a Finanzas.");
   }
   const admin = createAdminClient();
 

@@ -1,8 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { RECEIPT_MIME_EXT, sniffReceiptMime } from "@/lib/marketplace/reservation-view";
-import { dayRangeInTz } from "@/lib/dates";
-import { orgSpendSince } from "@/lib/tex/store";
 import type { CashMovement } from "@/lib/types/database";
 import { findCategoryByName, suggestCategory } from "../categories";
 import { cbteCodeFor, cbteInfo, isCreditNote, parseFiscalQr, qrCurrency } from "../comprobantes";
@@ -11,6 +9,8 @@ import { findCandidates } from "../matching";
 import type { AdminCategory, AdminDocument, AdminEntity, AdminSupplier, DocExtraction, DocKind, DocLetter, DocSource, FiscalQr } from "../types";
 import { num } from "../types";
 import { dbFailure, isUuid, logAdminError, type ActionError, type ActionResult, type AdminCtx } from "./access";
+import { aiBudgetLeft } from "./ai-budget";
+import { labelSoon } from "./labeler";
 import { extractDocument, extractionAvailable } from "./extract";
 import { insertExpenseMovement, loadCategories, loadEntities, loadSuppliers, matchSupplier, noonIso, resolveSupplier } from "./ledger";
 
@@ -188,17 +188,8 @@ export async function registerDocUpload(
 
 // ── Lectura ──────────────────────────────────────────────────────────────────
 
-/** Lo que queda del presupuesto mensual de IA de la organización (el de Tex), en US$. */
-export async function aiBudgetLeft(ctx: AdminCtx): Promise<number> {
-  const monthStart = dayRangeInTz(`${ctx.today.slice(0, 7)}-01`, ctx.tz).startIso;
-  const budget = Number(ctx.organization.tex_monthly_budget_usd ?? 25);
-  const [chat, docs] = await Promise.all([
-    orgSpendSince(ctx.admin, ctx.orgId, monthStart),
-    ctx.admin.from("admin_documents").select("ai_cost_usd").eq("organization_id", ctx.orgId).gte("created_at", monthStart).gt("ai_cost_usd", 0).limit(1000),
-  ]);
-  const docsSpend = ((docs.data ?? []) as Array<{ ai_cost_usd: number | string }>).reduce((s, r) => s + num(r.ai_cost_usd), 0);
-  return budget - chat - docsSpend;
-}
+/** Lo que queda del presupuesto mensual de IA (vive en ai-budget.ts; se re-exporta por quien lo importaba de acá). */
+export { aiBudgetLeft };
 
 type PatchLists = { entities: AdminEntity[]; categories: AdminCategory[]; suppliers: AdminSupplier[] };
 
@@ -283,7 +274,8 @@ export async function processDocument(ctx: AdminCtx, docId: string): Promise<voi
     if (error || !blob) return void (await settle({ extraction_error: "No se pudo abrir el archivo para leerlo." }));
 
     const [entities, categories, suppliers] = await Promise.all([loadEntities(ctx), loadCategories(ctx), loadSuppliers(ctx)]);
-    const active = categories.filter((c) => c.active);
+    // Un comprobante recibido es un gasto: sólo etiquetas de gasto.
+    const active = categories.filter((c) => c.active && (c.kind ?? "gasto") === "gasto");
     const result = await extractDocument({
       bytes: new Uint8Array(await blob.arrayBuffer()),
       mime: doc.file_mime ?? "application/pdf",
@@ -431,7 +423,7 @@ async function fieldsPatch(ctx: AdminCtx, doc: AdminDocument, f: DocFields): Pro
   let category: AdminCategory | null = null;
   if (f.category_id) {
     const { data } = await ctx.admin.from("admin_categories").select("*").eq("id", f.category_id).eq("organization_id", ctx.orgId).maybeSingle();
-    if (!data) return { ok: false, error: "Ese rubro ya no existe.", field: "category_id" };
+    if (!data) return { ok: false, error: "Esa etiqueta ya no existe.", field: "category_id" };
     category = data as AdminCategory;
   }
   if (f.entity_id) {
@@ -590,6 +582,16 @@ export async function confirmDocument(ctx: AdminCtx, docId: string, fields: DocF
   if (error || !data) {
     if (created && movement) await ctx.admin.from("cash_movements").delete().eq("id", movement.id).eq("organization_id", ctx.orgId);
     return dbFailure("confirmDocument", error, "No se pudo confirmar el comprobante. No se cargó nada en Caja.");
+  }
+  // La etiqueta del gasto: la del comprobante (confirmada por una persona) o, si no tiene, la pone Tex.
+  if (movement) {
+    if (built.category) {
+      await ctx.admin
+        .from("admin_movement_labels")
+        .upsert({ movement_id: movement.id, organization_id: ctx.orgId, status: "etiquetado", source: "comprobante", confidence: "alta", reason: "La dice el comprobante.", question: null, options: [], decided_by: ctx.userId }, { onConflict: "movement_id" });
+    } else if (!movement.admin_category_id) {
+      labelSoon(ctx.orgId, [movement.id], { userId: ctx.userId, name: ctx.actorName });
+    }
   }
   return { ok: true, document: data as unknown as AdminDocument, movement, accountId: movement?.account_id ?? null };
 }

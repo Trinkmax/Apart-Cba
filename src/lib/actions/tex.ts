@@ -18,6 +18,7 @@ import { DEFAULT_ORG_TIMEZONE, todayYmdInTz } from "@/lib/dates";
 import { buildToolContext } from "@/lib/tex/context";
 import { actionNote } from "@/lib/tex/prompt";
 import { toolsForRole } from "@/lib/tex/registry";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 import { appendMessages, conversationView, createConversation, latestConversation, toProposalView } from "@/lib/tex/store";
 import { findTool } from "@/lib/tex/tools";
 import type { ProposalSummary, ProposalView, TexConversationView } from "@/lib/tex/types";
@@ -167,8 +168,9 @@ export async function confirmTexAction(actionId: string): Promise<{ ok: true; ac
     await noteOutcome(row, "failed", "La acción ya no existe.");
     return { ok: false, error: "Esta acción ya no existe.", action: view };
   }
-  // El rol puede haber cambiado desde que se propuso.
-  if (toolsForRole([tool], c.role, { admin: Boolean(c.organization.admin_enabled) }).length === 0) {
+  // El rol (o el acceso a Finanzas) puede haber cambiado desde que se propuso.
+  const financeAccess = await financeAccessFor({ orgId: c.organization.id, userId: c.session.userId, role: c.role, adminEnabled: Boolean(c.organization.admin_enabled) });
+  if (toolsForRole([tool], c.role, { admin: Boolean(c.organization.admin_enabled), finance: financeAccess }).length === 0) {
     const view = await finish("failed", { error: "Ya no tenés permiso para esto." });
     await noteOutcome(row, "failed", "Sin permiso.");
     return { ok: false, error: "Ya no tenés permiso para esto.", action: view };
@@ -186,6 +188,7 @@ export async function confirmTexAction(actionId: string): Promise<{ ok: true; ac
     userId: c.session.userId,
     profile: c.session.profile,
     conversationId: row.conversation_id,
+    financeAccess,
   });
 
   let outcome: Awaited<ReturnType<typeof tool.execute>>;

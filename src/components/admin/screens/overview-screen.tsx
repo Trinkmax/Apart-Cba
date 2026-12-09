@@ -1,4 +1,5 @@
 // Pantalla de Administración. Recibe el contexto ya autorizado: el control de acceso vive en la página que la usa.
+import { Suspense } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeftRight, Building2, CheckCircle2, CircleDollarSign, FileStack, Landmark, Receipt, ScrollText, Tags, UserRound, Wallet } from "lucide-react";
 import { AskTex } from "@/components/admin/ask-tex";
@@ -13,6 +14,8 @@ import { adminHref } from "@/lib/admin/nav";
 import { addMonths, monthLabel, monthName, percentChange, resolveMonth, shortDay } from "@/lib/admin/periods";
 import type { AdminCtx } from "@/lib/admin/server/access";
 import { loadAccounts } from "@/lib/admin/server/ledger";
+import { hasFinanceAccess } from "@/lib/admin/server/finance";
+import { FinanceTeaser } from "@/components/admin/finance/finance-teaser";
 import { loadOverview, type OverviewData } from "@/lib/admin/server/queries";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +25,7 @@ export async function OverviewScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mes?: s
   const month = resolveMonth(mes, ctx.today);
   const data = await loadOverview(ctx, month);
 
-  // Primer uso: todavía no hay rubros. Se arma la propuesta de titulares y se confirma.
+  // Primer uso: todavía no hay titulares ni etiquetas. Se arma la propuesta de titulares y se confirma.
   if (data.setup.categories === 0) {
     const accounts = await loadAccounts(ctx);
     const guess = guessHolders(accounts.map((a) => ({ id: a.id, name: a.name })), { orgName: ctx.organization.name });
@@ -51,18 +54,35 @@ export async function OverviewScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mes?: s
           />
         ) : (
           <EmptyNote icon={Landmark} title="Todavía no está configurado">
-            Pedile a un administrador de la organización que entre a Administración y complete el primer paso (titulares y rubros).
+            Pedile a un administrador de la organización que entre a Administración y complete el primer paso (titulares y etiquetas).
           </EmptyNote>
         )}
       </div>
     );
   }
 
-  return <OverviewBody data={data} month={month} currentMonth={currentMonth} today={ctx.today} texEnabled={Boolean(ctx.organization.tex_enabled)} />;
+  // Finanzas (088): un adelanto del resultado, sólo para las personas con acceso. Llega por streaming.
+  const finance = await hasFinanceAccess(ctx);
+  return (
+    <OverviewBody
+      data={data}
+      month={month}
+      currentMonth={currentMonth}
+      today={ctx.today}
+      texEnabled={Boolean(ctx.organization.tex_enabled)}
+      financeSlot={
+        finance ? (
+          <Suspense fallback={<div className="h-[76px] animate-pulse rounded-2xl border bg-card" />}>
+            <FinanceTeaser ctx={ctx} month={month} />
+          </Suspense>
+        ) : null
+      }
+    />
+  );
 }
 
 /** El tablero del Resumen: sólo dibuja lo que recibe. */
-export function OverviewBody({ data, month, currentMonth, today, texEnabled }: { data: OverviewData; month: string; currentMonth: string; today: string; texEnabled: boolean }) {
+export function OverviewBody({ data, month, currentMonth, today, texEnabled, financeSlot }: { data: OverviewData; month: string; currentMonth: string; today: string; texEnabled: boolean; financeSlot?: React.ReactNode }) {
   const { current, previous, todo, holders, trend } = data;
   const cur = data.currency;
   const change = percentChange(current.own, previous.own);
@@ -71,10 +91,12 @@ export function OverviewBody({ data, month, currentMonth, today, texEnabled }: {
   const tasks = [
     { n: todo.toReview, label: plural(todo.toReview, "comprobante para revisar", "comprobantes para revisar"), hint: "Tex ya los leyó: falta confirmarlos", href: adminHref.documents(), icon: FileStack, tone: "amber" },
     { n: todo.pendingLines, label: plural(todo.pendingLines, "movimiento sin conciliar", "movimientos sin conciliar"), hint: "Están en la cuenta y no en el sistema, o al revés", href: adminHref.reconcile(), icon: ArrowLeftRight, tone: "amber" },
-    { n: todo.withoutCategory, label: plural(todo.withoutCategory, "gasto sin rubro", "gastos sin rubro"), hint: `De ${monthName(month)}: sin rubro no se sabe en qué se fue la plata`, href: adminHref.expenses({ mes: isCurrent ? undefined : month, ver: "sin_rubro" }), icon: Tags, tone: "slate" },
+    { n: todo.withoutCategory, label: plural(todo.withoutCategory, "gasto sin etiqueta", "gastos sin etiqueta"), hint: `De ${monthName(month)}: sin etiqueta no se sabe en qué se fue la plata`, href: adminHref.expenses({ mes: isCurrent ? undefined : month, ver: "sin_rubro" }), icon: Tags, tone: "slate" },
     { n: todo.withoutDocument, label: plural(todo.withoutDocument, "gasto sin comprobante", "gastos sin comprobante"), hint: `De ${monthName(month)}`, href: adminHref.expenses({ mes: isCurrent ? undefined : month, ver: "sin_comprobante" }), icon: Receipt, tone: "slate" },
     { n: todo.fromArca, label: plural(todo.fromArca, "factura de ARCA sin gasto", "facturas de ARCA sin gasto"), hint: "Figuran a tu nombre en ARCA y no están cargadas", href: adminHref.documents({ vista: "arca" }), icon: ScrollText, tone: "slate" },
-    { n: todo.unassignedAccounts, label: plural(todo.unassignedAccounts, "cuenta sin titular", "cuentas sin titular"), hint: "¿Es de la sociedad o de una persona?", href: adminHref.accounts(), icon: Wallet, tone: "slate" },
+    data.setup.entities === 0
+      ? { n: todo.unassignedAccounts, label: "Faltan los titulares", hint: "La sociedad y los socios: de quién es cada cuenta", href: adminHref.settings("titulares"), icon: Wallet, tone: "slate" }
+      : { n: todo.unassignedAccounts, label: plural(todo.unassignedAccounts, "cuenta sin titular", "cuentas sin titular"), hint: "¿Es de la sociedad o de una persona?", href: adminHref.accounts(), icon: Wallet, tone: "slate" },
   ].filter((t) => t.n > 0);
   const mainHolders = holders.filter((h) => Math.abs(h.balances[cur] ?? 0) > 0.004 || h.accounts > 0);
   const totalPositive = mainHolders.reduce((s, h) => s + Math.max(0, h.balances[cur] ?? 0), 0);
@@ -92,6 +114,8 @@ export function OverviewBody({ data, month, currentMonth, today, texEnabled }: {
           </>
         }
       />
+
+      {financeSlot}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         {/* Lo gastado */}
@@ -144,7 +168,7 @@ export function OverviewBody({ data, month, currentMonth, today, texEnabled }: {
             </div>
           ) : (
             <EmptyNote icon={Receipt} title={`Sin gastos en ${monthLabel(month)}`} className="py-8">
-              Cuando cargues un gasto o confirmes un comprobante, aparece acá por rubro.
+              Cuando cargues un gasto o confirmes un comprobante, aparece acá por etiqueta.
             </EmptyNote>
           )}
           {data.others.filter((o) => o.own > 0).map((o) => (

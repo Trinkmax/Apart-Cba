@@ -33,7 +33,19 @@ export type CategoryGroup =
   | "comercial"
   | "administracion"
   | "financieros"
-  | "otros";
+  | "otros"
+  /** Las etiquetas de ingreso (migración 088). */
+  | "ingresos";
+
+/** Etiqueta de gasto o de ingreso (migración 088). */
+export type LabelKind = "gasto" | "ingreso";
+
+/**
+ * Cómo cuenta una etiqueta en el resultado del mes: `fijo` se paga todos los
+ * meses, `variable` sube y baja con el trabajo, `fuera` es plata que se mueve
+ * pero no es ganancia ni gasto (retiros y aportes de socios, garantías).
+ */
+export type LabelNature = "fijo" | "variable" | "fuera";
 
 /** Las categorías de Caja en las que puede caer un gasto. */
 export type ExpenseCashCategory =
@@ -46,7 +58,10 @@ export type ExpenseCashCategory =
   | "commission"
   | "other";
 
-/** Rubro fino de gasto. Cada uno cae en una categoría de Caja. */
+/**
+ * Una etiqueta (en la 084 se llamaba «rubro»). Las de gasto caen en una
+ * categoría de Caja; las de ingreso no la cambian nunca.
+ */
 export interface AdminCategory {
   id: string;
   organization_id: string;
@@ -60,6 +75,10 @@ export interface AdminCategory {
   active: boolean;
   display_order: number;
   created_at: string;
+  /** Migración 088. Puede faltar si la columna todavía no existe. */
+  kind?: LabelKind;
+  nature?: LabelNature;
+  hint?: string | null;
 }
 
 export interface AdminSupplier {

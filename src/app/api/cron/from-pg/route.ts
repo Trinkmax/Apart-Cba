@@ -64,6 +64,9 @@ export async function POST(req: Request) {
   // (cada conexión, como mucho cada media hora; de a pocas por vuelta). Igual
   // que el barrido de arriba: sólo en el tick y nunca tira el cron.
   let mercadoPago: { synced: number; failed: number } | null = null;
+  // Administración (088): Tex etiqueta lo que se cargó en Caja y todavía no
+  // tiene etiqueta (venga de donde venga), unas decenas por organización.
+  let labels: { orgs: number; labeled: number; doubts: number } | null = null;
   if (url.searchParams.get("immediate") !== "1") {
     try {
       webRequests = await sweepWebRequests();
@@ -76,8 +79,14 @@ export async function POST(req: Request) {
     } catch (err) {
       console.error("[from-pg/mercado-pago]", err);
     }
+    try {
+      const { runLabelSweep } = await import("@/lib/admin/server/labeler");
+      labels = await runLabelSweep();
+    } catch (err) {
+      console.error("[from-pg/labels]", err);
+    }
   }
-  return NextResponse.json({ ok: true, ...result, web_requests: webRequests, mercado_pago: mercadoPago });
+  return NextResponse.json({ ok: true, ...result, web_requests: webRequests, mercado_pago: mercadoPago, labels });
 }
 
 export async function GET(req: Request) {

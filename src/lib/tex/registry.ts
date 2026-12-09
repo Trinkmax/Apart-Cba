@@ -8,8 +8,11 @@ import { can, isAdminLevel } from "@/lib/permissions";
 import type { UserRole } from "@/lib/types/database";
 import type { TexTool } from "./tool";
 
-/** Los módulos que la organización tiene encendidos (deciden qué herramientas existen). */
-export type ToolModules = { admin?: boolean };
+/**
+ * Los módulos que la organización tiene encendidos (deciden qué herramientas
+ * existen) y si la persona ve Finanzas (088: por persona, no por rol).
+ */
+export type ToolModules = { admin?: boolean; finance?: boolean };
 
 /**
  * Las herramientas que el rol puede usar, en el orden de la lista (orden fijo
@@ -19,6 +22,10 @@ export function toolsForRole(tools: readonly TexTool[], role: UserRole, modules:
   return tools.filter((t) => {
     if (t.module === "admin" && !modules.admin) return false;
     if (t.hiddenWithModule === "admin" && modules.admin) return false;
+    // Finanzas: sólo las personas con acceso (con el módulo encendido).
+    if (t.finance && !(modules.admin && modules.finance)) return false;
+    // Lo que en una organización con Administración pasa a ser de Finanzas (el resultado de las reservas).
+    if (t.financeGated && modules.admin && !modules.finance) return false;
     if (t.roles && !t.roles.includes(role)) return false;
     if (t.adminLevel && !isAdminLevel(role)) return false;
     if (t.resource === "*") return true;

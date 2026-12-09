@@ -213,13 +213,13 @@ function CreateDialog({ line, currency, categories, otherAccounts, onClose, onDo
           {kind === "gasto" ? (
             <>
               <div className="space-y-1.5">
-                <Label>Rubro</Label>
+                <Label>Etiqueta</Label>
                 <Select value={categoryId || NONE} onValueChange={(v) => setCategoryId(v === NONE ? "" : v)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="max-h-[300px]">
-                    <SelectItem value={NONE}>Sin rubro</SelectItem>
+                    <SelectItem value={NONE}>Sin etiqueta</SelectItem>
                     {CATEGORY_GROUPS.map((g) => {
                       const items = categories.filter((c) => c.group_key === g);
                       if (!items.length) return null;

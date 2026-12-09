@@ -13,6 +13,7 @@ import { TexAvatar } from "@/components/tex/tex-avatar";
 import { SCREEN_ICONS } from "@/components/mobile/icons";
 import { reachableScreens, type ShellContext } from "@/components/mobile/routes";
 import { openTex } from "@/components/mobile/shell-store";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /*
  * ⌘K (nov-2026): ir a cualquier pantalla o encontrar una reserva, un
@@ -50,7 +51,8 @@ export function CommandPalette({
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
+  const financeAccess = useFinanceAccess();
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled, financeAccess }), [role, rentalsEnabled, adminEnabled, financeAccess]);
   const screens = React.useMemo(() => reachableScreens(ctx).filter((s) => role === "limpieza" || role === "mantenimiento" || !s.href.startsWith("/m")), [ctx, role]);
   const [result, setResult] = React.useState<{ q: string; hits: GlobalSearchHit[] } | null>(null);
   const q = query.trim();

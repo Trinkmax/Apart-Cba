@@ -34,7 +34,7 @@ export async function ExpensesScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mes?: s
       <AdminHeader
         icon={Receipt}
         title="Gastos"
-        subtitle="Cada egreso de Caja que es un gasto, con su rubro y su comprobante."
+        subtitle="Cada egreso de Caja que es un gasto, con su etiqueta y su comprobante. Las etiquetas las pone Tex; si duda, pregunta."
         actions={
           <>
             {ctx.organization.tex_enabled ? <AskTex prompt={`¿En qué gastamos más en ${monthLabel(month)} y qué subió contra el mes anterior?`}>Preguntale a Tex</AskTex> : null}
@@ -60,7 +60,7 @@ export async function ExpensesScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mes?: s
           <p className="text-[11.5px] font-medium uppercase tracking-wider text-muted-foreground">Para ordenar</p>
           <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{summary.withoutCategory + summary.withoutDocument === 0 ? "Todo en orden" : summary.withoutCategory}</p>
           <p className="mt-1 text-[12px] text-muted-foreground">
-            {summary.withoutCategory + summary.withoutDocument === 0 ? "Todos con rubro y comprobante" : `sin rubro · ${plural(summary.withoutDocument, "sin comprobante", "sin comprobante")}`}
+            {summary.withoutCategory + summary.withoutDocument === 0 ? "Todos con etiqueta y comprobante" : `sin etiqueta · ${plural(summary.withoutDocument, "sin comprobante", "sin comprobante")}`}
           </p>
         </div>
       </div>
@@ -70,7 +70,7 @@ export async function ExpensesScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mes?: s
         rows={rows}
         month={month}
         today={ctx.today}
-        categories={categories.map((c) => ({ id: c.id, name: c.name, group_key: c.group_key, active: c.active }))}
+        categories={categories.filter((c) => (c.kind ?? "gasto") === "gasto").map((c) => ({ id: c.id, name: c.name, group_key: c.group_key, active: c.active }))}
         accounts={accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency, is_expense_default: a.is_expense_default }))}
         units={units.map((u) => ({ id: u.id, code: u.code, name: u.name }))}
         suppliers={suppliers.map((s) => s.name)}

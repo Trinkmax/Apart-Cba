@@ -11,6 +11,7 @@ import { settlementLockedMessage } from "@/lib/settlements/payment-undo";
 import type { CashAccount, CashMovement } from "@/lib/types/database";
 import { getOwnerScope } from "@/lib/auth/owner-scope";
 import { cashSearchTokenFilter, parseCashSearch, type CashSearchToken } from "@/lib/cash/search";
+import { chosenLabelFor, labelAfterInsert } from "@/lib/admin/server/label-hooks";
 
 // ════════════════════════════════════════════════════════════════════════════
 // Tipos públicos del módulo de caja
@@ -200,6 +201,8 @@ const movementSchema = z.object({
   description: z.string().optional().nullable(),
   occurred_at: z.string().optional(),
   billable_to: z.enum(["apartcba", "owner", "guest"]).default("apartcba"),
+  // Administración (088): la etiqueta que eligió la persona. Sin ella, la pone Tex.
+  label_id: z.string().uuid().optional().nullable(),
 });
 
 export type AccountInput = z.infer<typeof accountSchema>;
@@ -596,17 +599,26 @@ export async function createMovement(input: MovementInput) {
     .eq("organization_id", organization.id)
     .maybeSingle();
   if (!acct) throw new Error("Cuenta de caja no encontrada");
+  const { label_id: labelId, ...fields } = validated;
+  // La etiqueta elegida (sólo con Administración encendida): manda sobre la categoría de Caja de un gasto propio.
+  const chosen = await chosenLabelFor(organization, labelId, fields.direction);
   const { data, error } = await admin
     .from("cash_movements")
     .insert({
-      ...validated,
+      ...fields,
+      ...(chosen ? { admin_category_id: chosen.id, ...(fields.direction === "out" && fields.billable_to === "apartcba" && chosen.cashCategory ? { category: chosen.cashCategory } : {}) } : {}),
       organization_id: organization.id,
       created_by: session.userId,
-      occurred_at: validated.occurred_at ?? new Date().toISOString(),
+      occurred_at: fields.occurred_at ?? new Date().toISOString(),
     })
     .select()
     .single();
   if (error) throw new Error(error.message);
+  await labelAfterInsert(organization, (data as CashMovement).id, {
+    userId: session.userId,
+    chosen: Boolean(chosen),
+    movement: { direction: fields.direction, category: (data as CashMovement).category, billable_to: fields.billable_to },
+  });
   revalidatePath("/dashboard/caja");
   // El inicio muestra "Cobrado · 30 días" y Resultados el cobrado por reserva:
   // un ingreso cargado a mano (booking_payment / extra_charge / refund) los mueve.
@@ -632,6 +644,8 @@ const quickExpenseSchema = z.object({
   // el egreso se descuenta en la liquidación del dueño principal de esa unidad.
   unit_id: z.string().uuid().optional().nullable(),
   billable_to: z.enum(["apartcba", "owner"]).default("apartcba"),
+  // Administración (088): la etiqueta que eligió la persona. Sin ella, la pone Tex.
+  label_id: z.string().uuid().optional().nullable(),
 });
 
 export type QuickExpenseInput = z.input<typeof quickExpenseSchema>;
@@ -722,6 +736,7 @@ export async function registerExpense(input: QuickExpenseInput) {
     }
   }
 
+  const chosen = await chosenLabelFor(organization, v.label_id, "out");
   const { data, error } = await admin
     .from("cash_movements")
     .insert({
@@ -730,7 +745,8 @@ export async function registerExpense(input: QuickExpenseInput) {
       direction: "out",
       amount: v.amount,
       currency: account.currency,
-      category: v.category,
+      category: chosen?.cashCategory ?? v.category,
+      ...(chosen ? { admin_category_id: chosen.id } : {}),
       unit_id: unitId,
       owner_id: ownerId,
       billable_to: billableTo,
@@ -741,6 +757,7 @@ export async function registerExpense(input: QuickExpenseInput) {
     .select()
     .single();
   if (error) throw new Error(error.message);
+  await labelAfterInsert(organization, (data as CashMovement).id, { userId: session.userId, chosen: Boolean(chosen) });
 
   revalidatePath("/dashboard/caja");
   revalidatePath(`/dashboard/caja/${account.id}`);

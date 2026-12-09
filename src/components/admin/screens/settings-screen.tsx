@@ -1,5 +1,6 @@
 // Pantalla de Administración. Recibe el contexto ya autorizado: el control de acceso vive en la página que la usa.
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Settings2 } from "lucide-react";
 import { ArcaPanel, MercadoPagoPanel, type MpConnectionView } from "@/components/admin/settings/integrations";
 import { CategoriesPanel, EntitiesPanel, SuppliersPanel } from "@/components/admin/settings/master-data";
@@ -15,7 +16,8 @@ import { cn } from "@/lib/utils";
 
 const TABS = [
   { key: "titulares", label: "Titulares" },
-  { key: "rubros", label: "Rubros" },
+  // Las etiquetas (antes «rubros») tienen su pantalla en Gastos → Etiquetas (088).
+  { key: "rubros", label: "Etiquetas" },
   { key: "proveedores", label: "Proveedores" },
   { key: "arca", label: "ARCA" },
   { key: "mercadopago", label: "Mercado Pago" },
@@ -23,6 +25,7 @@ const TABS = [
 type TabKey = (typeof TABS)[number]["key"];
 
 export async function SettingsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { tab?: string } }) {
+  if (sp.tab === "rubros") redirect(adminHref.labels());
   const tab: TabKey = TABS.some((t) => t.key === sp.tab) ? (sp.tab as TabKey) : "titulares";
   const canEdit = can(ctx.role, "administracion", "update");
   const [entities, accounts] = await Promise.all([loadEntities(ctx), loadAccounts(ctx)]);
@@ -76,7 +79,7 @@ export async function SettingsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { tab?: s
         {TABS.map((t) => (
           <Link
             key={t.key}
-            href={t.key === "titulares" ? adminHref.settings() : adminHref.settings(t.key)}
+            href={t.key === "titulares" ? adminHref.settings() : t.key === "rubros" ? adminHref.labels() : adminHref.settings(t.key)}
             role="tab"
             aria-selected={tab === t.key}
             scroll={false}

@@ -8,6 +8,7 @@ const ctx = (role: UserRole): ToolContext => ({
   org: { id: "org", name: "Org", timezone: "America/Argentina/Cordoba", currency: "ARS", rentalsEnabled: true, adminEnabled: false },
   user: { id: "u1", name: "Ana Paz", firstName: "Ana" },
   role,
+  financeAccess: false,
   today: "2026-11-14",
   tomorrow: "2026-11-15",
   conversationId: "c1",

@@ -127,7 +127,7 @@ export function logAdminError(context: string, e: unknown): void {
 const CONSTRAINT_MESSAGES: Record<string, string> = {
   admin_entities_org_cuit_key: "Ya hay un titular con ese CUIT.",
   admin_entities_one_primary: "Ya hay un titular marcado como principal.",
-  admin_categories_org_name_key: "Ya hay un rubro con ese nombre.",
+  admin_categories_org_name_key: "Ya hay una etiqueta con ese nombre.",
   admin_suppliers_org_cuit_key: "Ya hay un proveedor con ese CUIT.",
   admin_documents_file_key: "Ese archivo ya estaba subido.",
   admin_documents_cbte_key: "Ese comprobante ya está cargado (mismo emisor, tipo, punto de venta y número).",

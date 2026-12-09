@@ -153,7 +153,7 @@ export function SetupWizard({
 
       <div className="sticky-above-bar flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4">
         <p className="text-[13px] text-muted-foreground">
-          Se van a crear <strong className="text-foreground">{categoryCount} rubros de gasto</strong> para ordenar todo (los podés cambiar después)
+          Se van a crear <strong className="text-foreground">{categoryCount} etiquetas</strong> para ordenar todo (los podés cambiar después)
           {unassigned > 0 ? ` · ${unassigned} ${unassigned === 1 ? "cuenta queda" : "cuentas quedan"} sin titular` : ""}.
         </p>
         <Button onClick={submit} disabled={pending} className="gap-2 bg-indigo-600 text-white hover:bg-indigo-700">

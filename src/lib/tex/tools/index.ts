@@ -14,6 +14,7 @@ import { ofrecerOpciones } from "./opciones";
 import { estadoCanales } from "./read/canales";
 import { WRITE_TOOLS } from "./write";
 import { ADMIN_TOOLS } from "./admin";
+import { FINANCE_TOOLS } from "./finanzas";
 
 export const TEX_TOOLS: readonly TexTool[] = [
   // Lectura: el día primero (lo más preguntado), después el resto.
@@ -32,6 +33,9 @@ export const TEX_TOOLS: readonly TexTool[] = [
   // Administración (30/11/2026): sólo para las organizaciones con el módulo
   // encendido (`module: "admin"`). Al final, como todo lo que se agrega.
   ...ADMIN_TOOLS,
+  // Finanzas y etiquetas (09/12/2026, migración 088). Las de Finanzas, sólo
+  // para las personas con acceso (`finance: true`).
+  ...FINANCE_TOOLS,
 ];
 
 export function findTool(name: string): TexTool | undefined {

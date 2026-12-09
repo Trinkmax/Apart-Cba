@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { getSessionContext } from "@/lib/actions/auth";
 import { getCurrentOrg } from "@/lib/actions/org";
+import { FinanceAccessProvider } from "@/components/mobile/finance-access-context";
+import { financeAccessFor } from "@/lib/admin/server/finance";
 import { isAdminLevel } from "@/lib/permissions";
 import { InstallAppListener } from "@/components/pwa/install-app-prompt";
 import { InstallAppButton } from "@/components/pwa/install-app-menu-item";
@@ -81,8 +83,10 @@ export default async function MobileLayout({ children }: { children: React.React
   if (role === "owner_view") redirect("/dashboard");
 
   const visibleItems = MOBILE_NAV.filter((it) => !it.roles || it.roles.includes(role));
+  const financeAccess = await financeAccessFor({ orgId: organization.id, userId: session.userId, role, adminEnabled: Boolean(organization.admin_enabled) }).catch(() => false);
 
   return (
+    <FinanceAccessProvider value={financeAccess}>
     <LiveProvider
       organizationId={organization.id}
       userId={session.userId}
@@ -192,5 +196,6 @@ export default async function MobileLayout({ children }: { children: React.React
       pendingRequests={0}
     />
     </LiveProvider>
+    </FinanceAccessProvider>
   );
 }

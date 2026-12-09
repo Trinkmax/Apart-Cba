@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UnitCombobox } from "@/components/ui/unit-combobox";
+import { LabelField, usePickerLabels } from "@/components/admin/labels/label-field";
 import { registerExpense, type QuickExpenseInput } from "@/lib/actions/cash";
 import { formatMoney, parseAmountInput } from "@/lib/format";
 import { todayYmdInTz, zonedTimeToUtc } from "@/lib/dates";
@@ -69,6 +70,10 @@ export function QuickExpenseDialog({
   const [date, setDate] = useState(todayYmdInTz());
   const [billableTo, setBillableTo] = useState<"apartcba" | "owner">("apartcba");
   const [unitId, setUnitId] = useState<string | null>(null);
+  // Administración (088): la etiqueta. null = «Que la ponga Tex».
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const picker = usePickerLabels(open);
+  const withLabels = picker.enabled && picker.labels.length > 0;
 
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.id === accountId) ?? null,
@@ -84,6 +89,7 @@ export function QuickExpenseDialog({
     setDate(todayYmdInTz());
     setBillableTo("apartcba");
     setUnitId(null);
+    setLabelId(null);
   }
 
   function submit() {
@@ -110,6 +116,7 @@ export function QuickExpenseDialog({
           occurred_at: date ? zonedTimeToUtc(date, "12:00").toISOString() : undefined,
           billable_to: billableTo,
           unit_id: billableTo === "owner" ? unitId : null,
+          label_id: withLabels ? labelId : null,
         });
         toast.success(`Gasto de ${formatMoney(n, currency)} registrado`, {
           description: `Debitado de ${selectedAccount?.name ?? "la cuenta"}.`,
@@ -183,6 +190,20 @@ export function QuickExpenseDialog({
               </div>
             </div>
 
+            {/* El concepto va antes que la etiqueta: con lo que se escribe, Tex ya muestra cuál va a poner. */}
+            <div className="space-y-1.5">
+              <Label htmlFor="expense-desc">Concepto</Label>
+              <Textarea
+                id="expense-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Ferretería, factura de luz, uber, lavandería…"
+              />
+            </div>
+
+            {withLabels ? <LabelField labels={picker.labels} kind="gasto" value={labelId} onChange={setLabelId} text={description} id="expense-label" /> : null}
+
             <div className="space-y-1.5">
               <Label>Cuenta</Label>
               <Select value={accountId} onValueChange={setAccountId}>
@@ -210,7 +231,8 @@ export function QuickExpenseDialog({
               )}
             </div>
 
-            <div className="space-y-1.5">
+            {/* Con etiquetas, la categoría de Caja sale de la etiqueta; sigue a mano sólo lo que paga un propietario. */}
+            <div className={cn("space-y-1.5", withLabels && billableTo !== "owner" && "hidden")}>
               <Label>Categoría</Label>
               <Select value={category} onValueChange={(v) => setCategory(v as ExpenseCategory)}>
                 <SelectTrigger>
@@ -267,16 +289,6 @@ export function QuickExpenseDialog({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="expense-desc">Concepto</Label>
-              <Textarea
-                id="expense-desc"
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Ferretería, factura de luz, propina…"
-              />
-            </div>
           </div>
         )}
 

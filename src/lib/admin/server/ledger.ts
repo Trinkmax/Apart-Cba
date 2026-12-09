@@ -5,6 +5,7 @@ import type { CashAccount, CashMovement } from "@/lib/types/database";
 import { cleanCuit } from "../cuit";
 import type { AdminCategory, AdminEntity, AdminSupplier, ExpenseCashCategory } from "../types";
 import { dbFailure, isUuid, type ActionError, type AdminCtx } from "./access";
+import { loadLabels } from "./labels";
 
 /**
  * Lo que el módulo escribe en Caja. Caja sigue siendo el libro de la plata:
@@ -26,9 +27,9 @@ export async function loadEntities(ctx: AdminCtx): Promise<AdminEntity[]> {
   return (data as AdminEntity[] | null) ?? [];
 }
 
+/** Las etiquetas (en la 084, «rubros»). Si la organización no tiene, se crean las del catálogo (ver labels.ts). */
 export async function loadCategories(ctx: AdminCtx): Promise<AdminCategory[]> {
-  const { data } = await ctx.admin.from("admin_categories").select("*").eq("organization_id", ctx.orgId).order("display_order").order("name");
-  return (data as AdminCategory[] | null) ?? [];
+  return loadLabels(ctx);
 }
 
 export async function loadSuppliers(ctx: AdminCtx): Promise<AdminSupplier[]> {
@@ -208,7 +209,16 @@ export async function insertExpenseMovement(ctx: AdminCtx, input: ExpenseInput):
 
 /** Las pantallas que muestran un gasto: Caja, el inicio, Resultados y el módulo. */
 export function expensePaths(accountId: string, billableTo?: string | null): string[] {
-  const paths = ["/dashboard/caja", `/dashboard/caja/${accountId}`, "/dashboard", "/dashboard/resultados", "/dashboard/administracion", "/dashboard/administracion/gastos"];
+  const paths = [
+    "/dashboard/caja",
+    `/dashboard/caja/${accountId}`,
+    "/dashboard",
+    "/dashboard/resultados",
+    "/dashboard/administracion",
+    "/dashboard/administracion/gastos",
+    "/dashboard/administracion/etiquetas",
+    "/dashboard/administracion/finanzas",
+  ];
   if (billableTo === "owner") paths.push("/dashboard/liquidaciones");
   return paths;
 }

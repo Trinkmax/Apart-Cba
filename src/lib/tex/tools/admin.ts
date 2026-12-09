@@ -1,5 +1,5 @@
 /**
- * Tex en Administración (nov-2026): gastos por rubro, comprobantes, conciliación
+ * Tex en Administración (nov-2026): gastos por etiqueta, comprobantes, conciliación
  * y facturación. Sólo existen para las organizaciones con el módulo encendido
  * (`module: "admin"`, ver registry.ts).
  *
@@ -22,6 +22,7 @@ import { adminContext } from "@/lib/admin/server/access";
 import { docToFields, findMovementCandidates, getDocumentRow } from "@/lib/admin/server/documents";
 import { loadInvoicing } from "@/lib/admin/server/invoicing";
 import { loadAccounts, loadBalances, loadCategories, loadEntities, loadSuppliers } from "@/lib/admin/server/ledger";
+import { suggestLabelFor } from "@/lib/admin/server/labeler";
 import { documentCounts, listDocuments, loadExpenses } from "@/lib/admin/server/queries";
 import { attempt, defineRead, defineWrite, hrefs } from "../tool";
 import { clip, fold, isYmd, money, shortDate } from "../format";
@@ -46,8 +47,8 @@ export const gastosDelNegocio = defineRead({
   label: "Sumando los gastos…",
   module: "admin",
   description:
-    "Los gastos del negocio de un mes, por rubro (operación, servicios, equipo, impuestos, comercial…) y por proveedor, comparados con el mes anterior. " +
-    "Separa el gasto propio de lo que se pagó por cuenta de propietarios (eso se recupera en la liquidación) y avisa cuántos están sin rubro o sin comprobante. " +
+    "Los gastos del negocio de un mes, por grupo y etiqueta (operación, servicios, equipo, impuestos, comercial…) y por proveedor, comparados con el mes anterior. " +
+    "Separa el gasto propio de lo que se pagó por cuenta de propietarios (eso se recupera en la liquidación) y avisa cuántos están sin etiqueta o sin comprobante. " +
     "Usala para «¿en qué gastamos?», «¿cuánto se fue en sueldos?», «¿qué subió este mes?». Para ver movimientos sueltos de Caja usá movimientos o buscar_movimientos.",
   input: z.object({
     mes: z.string().describe("El mes, YYYY-MM. Si no se indica, el mes en curso.").optional(),
@@ -78,7 +79,7 @@ export const gastosDelNegocio = defineRead({
           { label: "Gasto del negocio", value: money(now.own, cur), tone: "bad" },
           { label: monthLabel(prev), value: money(before.own, cur), hint: change === null ? undefined : `${change > 0 ? "+" : ""}${change.toLocaleString("es-AR")} %` },
           ...(now.recoverable > 0 ? [{ label: "Por cuenta de propietarios", value: money(now.recoverable, cur) }] : []),
-          ...(now.withoutCategory > 0 ? [{ label: "Sin rubro", value: String(now.withoutCategory), tone: "warn" as const }] : []),
+          ...(now.withoutCategory > 0 ? [{ label: "Sin etiqueta", value: String(now.withoutCategory), tone: "warn" as const }] : []),
         ],
         footer: { label: "Ver los gastos", href: adminHref.expenses({ mes: month === ctx.today.slice(0, 7) ? undefined : month }) },
       },
@@ -86,7 +87,7 @@ export const gastosDelNegocio = defineRead({
     if (now.groups.length) {
       cards.push({
         kind: "list",
-        title: "Por rubro",
+        title: "Por grupo",
         icon: "list",
         rows: now.groups.slice(0, 8).map((g) => ({
           title: g.label,
@@ -111,10 +112,10 @@ export const gastosDelNegocio = defineRead({
           total: money(g.total, cur),
           porcentaje: g.share,
           mes_anterior: money(beforeByGroup.get(g.group) ?? 0, cur),
-          rubros: g.categories.slice(0, 6).map((c) => ({ rubro: c.name, total: money(c.total, cur), gastos: c.count })),
+          etiquetas: g.categories.slice(0, 6).map((c) => ({ etiqueta: c.name, total: money(c.total, cur), gastos: c.count })),
         })),
         principales_proveedores: now.suppliers.slice(0, 8).map((s) => ({ proveedor: s.name, total: money(s.total, cur), gastos: s.count })),
-        sin_rubro: now.withoutCategory,
+        sin_etiqueta: now.withoutCategory,
         sin_comprobante: now.withoutDocument,
         cantidad: now.ownCount,
       },
@@ -218,7 +219,7 @@ export const verComprobante = defineRead({
   label: "Abriendo el comprobante…",
   module: "admin",
   description:
-    "Todo lo que se sabe de UN comprobante: lo que se leyó (proveedor, CUIT, tipo y número, fecha, total, rubro sugerido), los avisos de la lectura, si ARCA lo verificó, y si en Caja ya hay un gasto que podría ser ese. " +
+    "Todo lo que se sabe de UN comprobante: lo que se leyó (proveedor, CUIT, tipo y número, fecha, total, etiqueta sugerida), los avisos de la lectura, si ARCA lo verificó, y si en Caja ya hay un gasto que podría ser ese. " +
     "Si recién lo subieron y todavía se está leyendo, espera unos segundos. Usala antes de confirmar_comprobante, y cuando la persona manda un comprobante por el chat.",
   input: z.object({
     comprobante: z.string().min(2).max(120).describe("El id del comprobante, o el proveedor / número para encontrarlo."),
@@ -252,7 +253,7 @@ export const verComprobante = defineRead({
         vence: doc.due_date,
         total: doc.total_amount ? money(Number(doc.total_amount), doc.currency) : null,
         detalle: doc.description,
-        rubro_sugerido: category?.name ?? null,
+        etiqueta_sugerida: category?.name ?? null,
         ...(ex ? { lectura: { confianza: ex.confianza, es_comprobante: ex.es_comprobante, avisos: ex.avisos, medio_de_pago: ex.medio_de_pago } } : {}),
         ...(doc.extraction_error ? { no_se_pudo_leer: doc.extraction_error } : {}),
         datos_exactos_del_qr_fiscal: Boolean(doc.qr_data),
@@ -474,15 +475,15 @@ export const cargarGasto = defineWrite({
   label: "Preparando el gasto…",
   module: "admin",
   description:
-    "Prepara un GASTO del negocio para que la persona lo confirme: un egreso de Caja con su rubro y su proveedor. No se carga hasta que confirma. " +
-    "El rubro se elige por nombre entre los de la organización (si no lo dijeron, se sugiere por el detalle); la cuenta, por defecto, es la de gastos corrientes. " +
-    "Si se imputa a una unidad y es a cargo del propietario, se le descuenta en su liquidación. Para cobros de reservas usá registrar_cobro.",
+    "Prepara un GASTO del negocio para que la persona lo confirme: un egreso de Caja con su etiqueta y su proveedor. No se carga hasta que confirma. " +
+    "La etiqueta la pongo yo por el detalle y el proveedor (no hace falta preguntarla); si no estoy seguro, la herramienta devuelve la pregunta con opciones para hacérsela a la persona. " +
+    "La cuenta, por defecto, es la de gastos corrientes. Si se imputa a una unidad y es a cargo del propietario, se le descuenta en su liquidación. Para cobros de reservas usá registrar_cobro.",
   input: z.object({
     monto: z.number().positive().describe("Importe positivo."),
     moneda: z.enum(["ARS", "USD", "EUR"]).describe("Sólo si la persona la dijo. Si no, sale de la cuenta.").optional(),
-    rubro: z.string().max(60).describe("El rubro como lo dijo la persona («luz», «lavandería», «sueldos»). Si no lo dijo, omitir.").optional(),
+    etiqueta: z.string().max(60).describe("La etiqueta, sólo si la persona la dijo o contestó la pregunta («luz», «lavandería», «sueldos»). Si no, omitir: la pongo yo.").optional(),
     proveedor: z.string().max(160).describe("A quién se le pagó, si lo dijo.").optional(),
-    detalle: z.string().max(300).describe("Qué fue, en pocas palabras.").optional(),
+    detalle: z.string().max(300).describe("Qué fue, en pocas palabras, como lo dijo la persona.").optional(),
     cuenta: z.string().describe("Nombre de la cuenta de Caja, si la dijo.").optional(),
     fecha: z.string().describe("Día del pago, YYYY-MM-DD. Si no lo dijo, hoy.").optional(),
     unidad: z.string().describe("Código o nombre de la unidad, si el gasto es de un depto puntual.").optional(),
@@ -517,24 +518,39 @@ export const cargarGasto = defineWrite({
     const ownerPays = Boolean(input.a_cargo_del_propietario);
     if (ownerPays && !unit) return { ok: false, error: "Para cargárselo al propietario necesito saber de qué unidad es el gasto." };
 
-    const categories = (await loadCategories(m.ctx)).filter((c) => c.active);
-    let category = input.rubro ? findCategoryByName(input.rubro, categories) : null;
-    let guessed = false;
-    if (input.rubro && !category) {
-      // Lo dijo con una palabra que no es el nombre de un rubro («la luz» → Luz).
-      const byKeyword = suggestCategory(input.rubro, categories);
+    // Sólo etiquetas de gasto (las de ingreso son para lo que entra).
+    const categories = (await loadCategories(m.ctx)).filter((c) => c.active && (c.kind ?? "gasto") === "gasto");
+    let category = input.etiqueta ? findCategoryByName(input.etiqueta, categories) : null;
+    let guessed: string | null = null;
+    if (input.etiqueta && !category) {
+      // Lo dijo con una palabra que no es el nombre de una etiqueta («la luz» → Luz).
+      const byKeyword = suggestCategory(input.etiqueta, categories);
       category = byKeyword ? (categories.find((c) => c.id === byKeyword.categoryId) ?? null) : null;
       if (!category) {
-        return { ok: "ask", question: `No tengo un rubro «${input.rubro}». ¿En cuál va?`, replies: categories.slice(0, 4).map((c) => c.name) };
+        return { ok: "ask", question: `No tengo una etiqueta «${input.etiqueta}». ¿En cuál va?`, replies: categories.slice(0, 4).map((c) => c.name) };
       }
     }
+    const a = account.value;
     if (!category) {
-      const s = suggestCategory(`${input.detalle ?? ""} ${input.proveedor ?? ""}`, categories);
-      category = s ? (categories.find((c) => c.id === s.categoryId) ?? null) : null;
-      guessed = Boolean(category);
+      // La pone Tex: por las palabras o leyendo el detalle; si duda, pregunta con opciones.
+      const s = await suggestLabelFor(m.ctx, {
+        direction: "out",
+        description: input.detalle ?? null,
+        supplier: input.proveedor ?? null,
+        amount: input.monto,
+        currency: a.currency,
+        cashCategory: "other",
+        unitCode: unit?.code ?? null,
+        accountName: a.name,
+      });
+      if (s.kind === "label") {
+        category = categories.find((c) => c.id === s.labelId) ?? null;
+        guessed = category ? s.reason : null;
+      } else if (s.kind === "doubt" && s.options.length >= 2) {
+        return { ok: "ask", question: s.question, replies: s.options.map((o) => o.name).slice(0, 4) };
+      }
     }
     const description = clip(input.detalle, 300) ?? null;
-    const a = account.value;
     return {
       ok: true,
       payload: {
@@ -551,7 +567,7 @@ export const cargarGasto = defineWrite({
         title: "Cargar un gasto",
         lines: [
           { label: "Importe", value: money(input.monto, a.currency) },
-          { label: "Rubro", value: category ? `${category.name}${guessed ? " (lo sugerí por el detalle)" : ""}` : "Sin rubro" },
+          { label: "Etiqueta", value: category ? category.name : "La pongo apenas se carga" },
           ...(input.proveedor ? [{ label: "Proveedor", value: input.proveedor }] : []),
           { label: "Sale de", value: `${a.name} (${a.currency})` },
           { label: "Fecha", value: shortDate(paidOn, ctx.today) },
@@ -559,7 +575,7 @@ export const cargarGasto = defineWrite({
           ...(unit ? [{ label: "A cargo de", value: ownerPays ? "El propietario (va a su liquidación)" : "El negocio" }] : []),
           ...(description ? [{ label: "Detalle", value: description }] : []),
         ],
-        note: category ? undefined : "Va sin rubro: después se le puede poner en Gastos.",
+        note: guessed ? `La etiqueta la elegí yo: ${guessed.replace(/\.$/, "")}. Si no es, decime cuál.` : undefined,
         confirmLabel: "Cargar gasto",
       },
     };
@@ -585,7 +601,7 @@ export const confirmarComprobante = defineWrite({
     pagado: z.boolean().describe("true si ya se pagó (entra a Caja como gasto); false si queda por pagar."),
     cuenta: z.string().describe("De qué cuenta de Caja salió, si ya se pagó y la persona la dijo.").optional(),
     fecha_pago: z.string().describe("Día del pago, YYYY-MM-DD. Si no lo dijo, la fecha del comprobante.").optional(),
-    rubro: z.string().max(60).describe("El rubro, sólo si la persona quiere cambiar el sugerido.").optional(),
+    rubro: z.string().max(60).describe("La etiqueta, sólo si la persona quiere cambiar la sugerida.").optional(),
   }),
   payload: z.object({
     doc_id: z.guid(),
@@ -615,7 +631,7 @@ export const confirmarComprobante = defineWrite({
     let category = categories.find((c) => c.id === doc.category_id) ?? null;
     if (input.rubro) {
       const picked = findCategoryByName(input.rubro, categories);
-      if (!picked) return { ok: "ask", question: `No tengo un rubro «${input.rubro}». ¿En cuál va?`, replies: categories.slice(0, 4).map((c) => c.name) };
+      if (!picked) return { ok: "ask", question: `No tengo una etiqueta «${input.rubro}». ¿En cuál va?`, replies: categories.slice(0, 4).map((c) => c.name) };
       category = picked;
     }
     let accountId: string | null = null;
@@ -640,7 +656,7 @@ export const confirmarComprobante = defineWrite({
           { label: "Proveedor", value: doc.issuer_name ?? "Sin nombre" },
           { label: "Comprobante", value: `${docTitle(doc)} · ${shortDate(doc.issue_date, ctx.today)}` },
           { label: "Importe", value: money(total, doc.currency) },
-          { label: "Rubro", value: category?.name ?? "Sin rubro" },
+          { label: "Etiqueta", value: category?.name ?? "La pongo apenas se confirma" },
           ...(accountLabel ? [{ label: "Sale de", value: accountLabel }] : []),
           ...(paidOn ? [{ label: "Pagado el", value: shortDate(paidOn, ctx.today) }] : []),
           ...(!input.pagado && doc.due_date ? [{ label: "Vence", value: shortDate(doc.due_date, ctx.today) }] : []),

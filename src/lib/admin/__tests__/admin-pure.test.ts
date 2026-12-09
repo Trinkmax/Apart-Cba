@@ -156,7 +156,8 @@ describe("planillas", () => {
 });
 
 describe("rubros", () => {
-  const cats = DEFAULT_CATEGORIES.map((c, i) => ({ id: `c${i}`, name: c.name, keywords: c.keywords, active: true, display_order: i }));
+  // Los gastos se etiquetan con etiquetas de gasto (las de ingreso son aparte).
+  const cats = DEFAULT_CATEGORIES.filter((c) => c.kind === "gasto").map((c, i) => ({ id: `c${i}`, name: c.name, keywords: c.keywords, active: true, display_order: i }));
   const nameOf = (text: string) => {
     const s = suggestCategory(text, cats);
     return s ? cats.find((c) => c.id === s.categoryId)?.name : null;
@@ -166,7 +167,7 @@ describe("rubros", () => {
     const names = DEFAULT_CATEGORIES.map((c) => c.name.toLowerCase());
     expect(new Set(names).size).toBe(names.length);
     for (const c of DEFAULT_CATEGORIES) {
-      expect(CATEGORY_GROUPS).toContain(c.group_key);
+      if (c.kind === "gasto") expect(CATEGORY_GROUPS).toContain(c.group_key);
       expect(EXPENSE_CASH_CATEGORIES).toContain(c.cash_category);
       expect(c.name.length).toBeLessThanOrEqual(60);
     }

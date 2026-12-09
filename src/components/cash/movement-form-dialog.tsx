@@ -35,6 +35,8 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { createMovement, type MovementInput } from "@/lib/actions/cash";
+import { LabelField, usePickerLabels } from "@/components/admin/labels/label-field";
+import { isLabelable } from "@/lib/admin/finance/labeling";
 import { cn } from "@/lib/utils";
 import type { CashAccount, Unit } from "@/lib/types/database";
 
@@ -98,6 +100,11 @@ export function MovementFormDialog({
   });
 
   const [unitPickerOpen, setUnitPickerOpen] = useState(false);
+  // Administración (088): la etiqueta. null = «Que la ponga Tex».
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const picker = usePickerLabels(open);
+  const labelable = isLabelable({ direction: form.direction, cash_category: form.category, billable_to: form.billable_to ?? "apartcba" });
+  const withLabels = picker.enabled && picker.labels.length > 0 && labelable;
   const selectedUnit = useMemo(
     () => units.find((u) => u.id === form.unit_id) ?? null,
     [units, form.unit_id]
@@ -116,7 +123,7 @@ export function MovementFormDialog({
     e.preventDefault();
     startTransition(async () => {
       try {
-        await createMovement({ ...form, currency: selectedAccount?.currency ?? form.currency });
+        await createMovement({ ...form, currency: selectedAccount?.currency ?? form.currency, label_id: withLabels ? labelId : null });
         toast.success("Movimiento registrado");
         setOpen(false);
         router.refresh();
@@ -334,6 +341,17 @@ export function MovementFormDialog({
             <Label>Descripción</Label>
             <Textarea rows={2} value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} placeholder="Concepto, referencia, factura..." />
           </div>
+
+          {withLabels ? (
+            <LabelField
+              labels={picker.labels}
+              kind={form.direction === "out" ? "gasto" : "ingreso"}
+              value={labelId && picker.labels.some((l) => l.id === labelId && l.kind === (form.direction === "out" ? "gasto" : "ingreso")) ? labelId : null}
+              onChange={setLabelId}
+              text={form.description ?? ""}
+              id="movement-label"
+            />
+          ) : null}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>

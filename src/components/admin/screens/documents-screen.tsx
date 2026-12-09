@@ -46,7 +46,7 @@ export async function DocumentsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { vista?
         canWrite={can(ctx.role, "administracion", "create")}
         extraction={extractionAvailable()}
         lists={{
-          categories: categories.map((c) => ({ id: c.id, name: c.name, group_key: c.group_key, active: c.active })),
+          categories: categories.filter((c) => (c.kind ?? "gasto") === "gasto").map((c) => ({ id: c.id, name: c.name, group_key: c.group_key, active: c.active })),
           entities: entities.filter((e) => e.active).map((e) => ({ id: e.id, name: e.name })),
           accounts: accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency, is_expense_default: a.is_expense_default })),
           units: units.map((u) => ({ id: u.id, code: u.code, name: u.name })),

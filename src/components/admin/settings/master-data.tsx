@@ -344,7 +344,7 @@ export function SuppliersPanel({ suppliers, categories, canEdit }: { suppliers: 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">Se crean solos al confirmar un comprobante. Si un proveedor tiene un rubro habitual, sus próximos gastos lo traen puesto.</p>
+        <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">Se crean solos al confirmar un comprobante. Si un proveedor tiene una etiqueta habitual, sus próximos gastos la traen puesta.</p>
         <div className="flex w-full items-center gap-2 sm:w-auto">
           <div className="relative flex-1 sm:w-56 sm:flex-none">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -366,7 +366,7 @@ export function SuppliersPanel({ suppliers, categories, canEdit }: { suppliers: 
               <span className="min-w-0">
                 <span className="block truncate text-[13.5px] font-medium">{s.name}</span>
                 <span className="block truncate text-[11.5px] text-muted-foreground">
-                  {[s.cuit ? formatCuit(s.cuit) : null, s.default_category_id ? catName.get(s.default_category_id) : "Sin rubro habitual"].filter(Boolean).join(" · ")}
+                  {[s.cuit ? formatCuit(s.cuit) : null, s.default_category_id ? catName.get(s.default_category_id) : "Sin etiqueta habitual"].filter(Boolean).join(" · ")}
                 </span>
               </span>
               {canEdit ? (
@@ -396,7 +396,7 @@ export function SuppliersPanel({ suppliers, categories, canEdit }: { suppliers: 
                 <Input id="sup-cuit" value={form.cuit} onChange={(e) => set("cuit", e.target.value.replace(/[^\d-]/g, ""))} inputMode="numeric" />
               </div>
               <div className="space-y-1.5">
-                <Label>Rubro habitual</Label>
+                <Label>Etiqueta habitual</Label>
                 <Select value={form.default_category_id || NONE} onValueChange={(v) => set("default_category_id", v === NONE ? "" : v)}>
                   <SelectTrigger>
                     <SelectValue />

@@ -12,7 +12,7 @@ import { z } from "zod";
 import { getSession } from "./auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { deleteMovement } from "./cash";
-import { DEFAULT_CATEGORIES, EXPENSE_CASH_CATEGORIES, CATEGORY_GROUPS, suggestCategory } from "@/lib/admin/categories";
+import { DEFAULT_CATEGORIES, EXPENSE_CASH_CATEGORIES, CATEGORY_GROUPS, kindOf, suggestCategory } from "@/lib/admin/categories";
 import { cleanCuit, isValidCuit } from "@/lib/admin/cuit";
 import { holderColor } from "@/lib/admin/holders";
 import { ADMIN_BASE } from "@/lib/admin/nav";
@@ -21,6 +21,7 @@ import type { AdminCategory, AdminEntity, AdminSupplier } from "@/lib/admin/type
 import { adminContext, dbFailure, isUuid, type ActionResult } from "@/lib/admin/server/access";
 import { expensePaths, insertExpenseMovement, loadCategories, loadSuppliers, resolveSupplier } from "@/lib/admin/server/ledger";
 import { loadExpenses } from "@/lib/admin/server/queries";
+import { labelSoon, recordChosenLabel } from "@/lib/admin/server/labeler";
 
 const revalidateModule = () => revalidatePath(ADMIN_BASE, "layout");
 
@@ -77,10 +78,13 @@ export async function setupAdminModule(input: z.input<typeof setupSchema>): Prom
     keywords: c.keywords,
     active: true,
     display_order: existingCats.length + i,
+    kind: c.kind,
+    nature: c.nature,
+    hint: c.hint,
   }));
   if (newCats.length) {
     const { error } = await ctx.admin.from("admin_categories").insert(newCats);
-    if (error) return dbFailure("setupAdminModule.categories", error, "No se pudieron crear los rubros.");
+    if (error) return dbFailure("setupAdminModule.categories", error, "No se pudieron crear las etiquetas.");
   }
 
   const { data: existingEnt } = await ctx.admin.from("admin_entities").select("*").eq("organization_id", ctx.orgId);
@@ -234,7 +238,7 @@ export async function saveCategory(input: z.input<typeof categorySchema>): Promi
     q = ctx.admin.from("admin_categories").insert({ ...row, organization_id: ctx.orgId, display_order: count ?? 0 });
   }
   const { data, error } = await q.select().single();
-  if (error || !data) return dbFailure("saveCategory", error, "No se pudo guardar el rubro.");
+  if (error || !data) return dbFailure("saveCategory", error, "No se pudo guardar la etiqueta.");
   revalidateModule();
   return { ok: true, category: data as AdminCategory };
 }
@@ -260,7 +264,7 @@ export async function saveSupplier(input: z.input<typeof supplierSchema>): Promi
   if (v.cuit && v.cuit.trim() && !isValidCuit(cuit)) return { ok: false, error: "Ese CUIT no es válido.", field: "cuit" };
   if (v.default_category_id) {
     const { data } = await ctx.admin.from("admin_categories").select("id").eq("id", v.default_category_id).eq("organization_id", ctx.orgId).maybeSingle();
-    if (!data) return { ok: false, error: "Ese rubro ya no existe.", field: "default_category_id" };
+    if (!data) return { ok: false, error: "Esa etiqueta ya no existe.", field: "default_category_id" };
   }
   const row = { name: v.name, cuit, default_category_id: v.default_category_id ?? null, notes: v.notes || null };
   const q = v.id
@@ -313,7 +317,8 @@ export async function createExpense(input: ExpenseFormInput): Promise<ActionResu
   let category: AdminCategory | null = null;
   if (v.category_id) {
     category = (await loadCategories(ctx)).find((c) => c.id === v.category_id) ?? null;
-    if (!category) return { ok: false, error: "Ese rubro ya no existe.", field: "category_id" };
+    if (!category) return { ok: false, error: "Esa etiqueta ya no existe.", field: "category_id" };
+    if (kindOf(category) !== "gasto") return { ok: false, error: "Ésa es una etiqueta de ingreso: elegí una de gasto.", field: "category_id" };
   }
   const sup = await resolveSupplier(ctx, { supplierId: v.supplier_id ?? null, name: v.supplier_name ?? null, categoryId: category?.id ?? null });
   if (!sup.ok) return sup;
@@ -328,6 +333,9 @@ export async function createExpense(input: ExpenseFormInput): Promise<ActionResu
     billableTo: v.billable_to,
   });
   if (!ins.ok) return ins;
+  // Con etiqueta elegida queda anotado quién la eligió; sin ella, la pone Tex después de responder.
+  if (category) await recordChosenLabel(ctx, ins.movement.id);
+  else labelSoon(ctx.orgId, [ins.movement.id], { userId: ctx.userId, name: ctx.actorName });
   for (const path of expensePaths(ins.account.id, v.billable_to)) revalidatePath(path);
   revalidateModule();
   return { ok: true, movementId: ins.movement.id, accountId: ins.account.id };
@@ -360,7 +368,8 @@ export async function setExpenseMeta(input: z.input<typeof metaSchema>): Promise
   let category: AdminCategory | null = null;
   if (v.category_id) {
     category = (await loadCategories(ctx)).find((c) => c.id === v.category_id) ?? null;
-    if (!category) return { ok: false, error: "Ese rubro ya no existe." };
+    if (!category) return { ok: false, error: "Esa etiqueta ya no existe." };
+    if (kindOf(category) !== "gasto") return { ok: false, error: "Ésa es una etiqueta de ingreso: elegí una de gasto." };
   }
   const patch: Record<string, unknown> = { admin_category_id: category?.id ?? null };
   if (v.supplier_id !== undefined || v.supplier_name !== undefined) {
@@ -371,7 +380,10 @@ export async function setExpenseMeta(input: z.input<typeof metaSchema>): Promise
   // Los gastos que maneja otro módulo conservan su categoría de Caja.
   if (category && !movement.ref_type) patch.category = category.cash_category;
   const { error } = await ctx.admin.from("cash_movements").update(patch).eq("id", movement.id).eq("organization_id", ctx.orgId);
-  if (error) return dbFailure("setExpenseMeta", error, "No se pudo guardar el rubro.");
+  if (error) return dbFailure("setExpenseMeta", error, "No se pudo guardar la etiqueta.");
+  // La persona manda: Tex no la vuelve a tocar (y aprende de ella).
+  if (category) await recordChosenLabel(ctx, movement.id);
+  else await ctx.admin.from("admin_movement_labels").delete().eq("movement_id", movement.id).eq("organization_id", ctx.orgId);
   for (const path of expensePaths(movement.account_id, movement.billable_to)) revalidatePath(path);
   revalidateModule();
   return { ok: true };
@@ -387,7 +399,8 @@ export async function proposeCategories(month: string): Promise<ActionResult<{ p
   if (!isMonthKey(month)) return { ok: false, error: "Mes inválido." };
   const [categories, suppliers] = await Promise.all([loadCategories(ctx), loadSuppliers(ctx)]);
   const rows = (await loadExpenses(ctx, monthRangeIso(month, ctx.tz), { categories, suppliers })).filter((e) => !e.category_id);
-  const active = categories.filter((c) => c.active);
+  // Un gasto lleva etiqueta de gasto (las de ingreso son para lo que entra).
+  const active = categories.filter((c) => c.active && kindOf(c) === "gasto");
   const proposals: CategoryProposal[] = [];
   for (const e of rows) {
     const s = suggestCategory(e.description, active);
@@ -409,7 +422,7 @@ export async function applyCategories(input: z.input<typeof applySchema>): Promi
   let updated = 0;
   for (const item of p.data) {
     const category = byId.get(item.categoryId);
-    if (!category) continue;
+    if (!category || kindOf(category) !== "gasto") continue;
     const { data: mv } = await ctx.admin.from("cash_movements").select("id, ref_type, direction").eq("id", item.movementId).eq("organization_id", ctx.orgId).maybeSingle();
     const movement = mv as { id: string; ref_type: string | null; direction: string } | null;
     if (!movement || movement.direction !== "out") continue;
@@ -418,7 +431,10 @@ export async function applyCategories(input: z.input<typeof applySchema>): Promi
       .update({ admin_category_id: category.id, ...(movement.ref_type ? {} : { category: category.cash_category }) })
       .eq("id", movement.id)
       .eq("organization_id", ctx.orgId);
-    if (!error) updated++;
+    if (!error) {
+      updated++;
+      await recordChosenLabel(ctx, movement.id);
+    }
   }
   revalidatePath("/dashboard/caja");
   revalidateModule();

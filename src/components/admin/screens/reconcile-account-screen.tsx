@@ -114,7 +114,7 @@ export async function ReconcileAccountScreen({ ctx, accountId, sp }: { ctx: Admi
         totals={t}
         feesPending={view.feesPending}
         connection={view.connection ? { id: view.connection.id, status: view.connection.status, last_sync_at: view.connection.last_sync_at } : null}
-        categories={categories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.name, group_key: c.group_key }))}
+        categories={categories.filter((c) => c.active && (c.kind ?? "gasto") === "gasto").map((c) => ({ id: c.id, name: c.name, group_key: c.group_key }))}
         otherAccounts={accounts.filter((x) => x.id !== a.id && x.currency === a.currency).map((x) => ({ id: x.id, name: x.name.trim() }))}
         canWrite={can(ctx.role, "administracion", "create")}
       />

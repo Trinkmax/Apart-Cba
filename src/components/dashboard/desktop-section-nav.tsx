@@ -9,6 +9,7 @@ import { PendingRequestsBadge } from "@/components/dashboard/pending-requests-ba
 import { SCREEN_ICONS } from "@/components/mobile/icons";
 import { desktopNav, routeMeta, type ShellContext } from "@/components/mobile/routes";
 import { useShellPathname } from "@/components/mobile/shell-store";
+import { useFinanceAccess } from "@/components/mobile/finance-access-context";
 
 /*
  * Las pestañas de la sección, en la barra de arriba de la compu (nov-2026):
@@ -32,7 +33,8 @@ export function DesktopSectionNav({
   canViewChannels: boolean;
 }) {
   const pathname = useShellPathname();
-  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled }), [role, rentalsEnabled, adminEnabled]);
+  const financeAccess = useFinanceAccess();
+  const ctx = React.useMemo<ShellContext>(() => ({ role, rentalsEnabled, adminEnabled, financeAccess }), [role, rentalsEnabled, adminEnabled, financeAccess]);
   const meta = React.useMemo(() => routeMeta(pathname, ctx), [pathname, ctx]);
   const nav = React.useMemo(() => desktopNav(ctx), [ctx]);
   const section = nav.sections.find((s) => s.id === meta.tab) ?? null;
