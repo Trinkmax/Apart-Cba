@@ -43,12 +43,19 @@ export async function ReconcileAccountScreen({ ctx, accountId, sp }: { ctx: Admi
     matchKind: l.match_kind,
     note: l.note,
     feePending: l.fee_pending,
+    opening: l.opening,
+    doubled: l.doubled,
     movement: l.movement ? toMovement(l.movement) : null,
     suggestions: l.suggestions.map((s) => ({ movement: toMovement(s.movement), exact: s.exact, basis: s.basis, dayDiff: s.dayDiff, amountDiff: s.amountDiff })),
   }));
   const a = view.account;
   const diff = view.statementBalance ? Math.round((view.systemBalance - view.statementBalance.amount) * 100) / 100 : null;
   const t = view.totals;
+  // «3/12 14:57»: cuándo arrancó el saldo de la cuenta (lo anterior ya está adentro).
+  const openingLabel = a.opening_balance_at
+    ? new Intl.DateTimeFormat("es-AR", { timeZone: ctx.tz, day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(a.opening_balance_at)).replace(",", "")
+    : null;
+  const beforeStart = view.startMonth !== null && month < view.startMonth;
 
   return (
     <div className="page-x page-y mx-auto max-w-[1100px] space-y-4 sm:space-y-5">
@@ -66,6 +73,12 @@ export async function ReconcileAccountScreen({ ctx, accountId, sp }: { ctx: Admi
           <MonthPicker month={month} currentMonth={currentMonth} />
         </div>
       </div>
+
+      {beforeStart ? (
+        <p className="rounded-2xl border bg-muted/40 px-4 py-3 text-[13px] leading-relaxed text-muted-foreground">
+          {`${monthLabel(month, { capitalize: true })} es de antes del saldo inicial de la cuenta (${openingLabel}): lo de este mes ya está contado en ese saldo, así que no hace falta conciliarlo y no suma en «sin conciliar». Se muestra como referencia.`}
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border bg-card p-4">
@@ -113,7 +126,9 @@ export async function ReconcileAccountScreen({ ctx, accountId, sp }: { ctx: Admi
         orphans={view.orphans.map(toMovement)}
         totals={t}
         feesPending={view.feesPending}
+        doubled={view.doubled}
         connection={view.connection ? { id: view.connection.id, status: view.connection.status, last_sync_at: view.connection.last_sync_at } : null}
+        openingLabel={openingLabel}
         categories={categories.filter((c) => c.active && (c.kind ?? "gasto") === "gasto").map((c) => ({ id: c.id, name: c.name, group_key: c.group_key }))}
         otherAccounts={accounts.filter((x) => x.id !== a.id && x.currency === a.currency).map((x) => ({ id: x.id, name: x.name.trim() }))}
         canWrite={can(ctx.role, "administracion", "create")}

@@ -274,6 +274,22 @@ export function findCategoryByName<T extends { id: string; name: string; active?
   return partial.length === 1 ? partial[0] : null;
 }
 
+/**
+ * La etiqueta de un cargo que cobra la billetera o el banco sola (comisión,
+ * Ingresos Brutos, percepción de IVA, impuesto al cheque), por el renglón del
+ * extracto. Para proponerla al cargarlo en Caja desde Conciliación; null = que
+ * elija la persona (o Tex, después).
+ */
+export function chargeLabelName(kind: string, description: string | null | undefined): string | null {
+  if (kind === "comision") return "Comisiones de cobro";
+  if (kind !== "impuesto") return null;
+  const d = fold(description);
+  if (d.includes("ingresos brutos") || d.includes("iibb")) return "Ingresos Brutos";
+  if (/\biva\b/.test(d)) return "IVA";
+  if (d.includes("debitos y creditos") || d.includes("cheque")) return "Gastos bancarios";
+  return null;
+}
+
 /** Texto normalizado para comparar (sin tildes, minúsculas, sin signos). */
 export function foldText(s: string | null | undefined): string {
   return fold(s);

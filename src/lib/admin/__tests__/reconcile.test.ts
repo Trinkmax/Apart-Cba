@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { findCandidates, matchStatement, meaningfulTokens, reconciliationTotals, type MatchLine, type MatchMovement } from "../matching";
-import { MP_REPORT_COLUMNS, mpDescriptionKind, mpPaymentToLine, mpReportDate, parseGenericStatement, parseMpReleaseReport, parseStatementRows, planMpReport } from "../statements";
+import { chargeLabelName } from "../categories";
+import { countsForReconcile, openingPosition, reconcileLinesFilter, reconcileStartIso, reconcileStartMonth } from "../reconcile-window";
+import {
+  MP_REPORT_COLUMNS,
+  describeReportWait,
+  mpDescriptionKind,
+  mpPaymentToLine,
+  mpReportDate,
+  parseGenericStatement,
+  parseMpReleaseReport,
+  parseStatementRows,
+  pickMpReport,
+  planMpReport,
+  reportCursorAfterFailure,
+} from "../statements";
 import { parseDelimited } from "../tabular";
 
 const line = (o: Partial<MatchLine> & { id: string }): MatchLine => ({
@@ -141,8 +155,9 @@ describe("Mercado Pago", () => {
       balance_after: 95000,
     });
     expect(r.lines[0].occurred).toEqual({ iso: "2026-11-10T18:02:11.000Z" });
-    expect(r.lines[1]).toMatchObject({ external_id: "90002:payout", direction: "out", amount: 50000, kind: "retiro" });
-    expect(r.lines[2]).toMatchObject({ external_id: "90002:tax_withholding_payout", kind: "impuesto", amount: 300 });
+    // Lo que no es el pago en sí lleva su momento en la clave (ver «claves estables» más abajo).
+    expect(r.lines[1]).toMatchObject({ external_id: "90002:payout@2026-11-11T13:00:00Z", direction: "out", amount: 50000, kind: "retiro" });
+    expect(r.lines[2]).toMatchObject({ external_id: "90002:tax_withholding_payout@2026-11-11T13:00:01Z", kind: "impuesto", amount: 300 });
     // El bloqueo por un reclamo no es plata que salió.
     expect(r.skipped).toBe(1);
     expect(r.closingBalance).toBe(44700);
@@ -287,5 +302,200 @@ describe("reporte de liberaciones de Mercado Pago", () => {
 
   it("con uno pedido no pide otro", () => {
     expect(planMpReport({ requestedAt: "2026-12-01T18:00:00Z", begin: "2026-10-01T03:00:00Z", end: "2026-12-01T18:00:00Z", syncFrom: null }, now, EVERY)).toEqual({ due: false });
+  });
+});
+
+describe("encontrar el archivo del reporte de Mercado Pago", () => {
+  // Lo que quedó pedido en una cuenta de Apart CBA el 10/12 (report_requested_at, report_begin, report_end).
+  const wanted = { begin: "2026-10-01T03:00:00+00:00", end: "2026-12-10T02:55:01+00:00", requestedAt: "2026-12-10T02:55:01.777+00:00" };
+  // Como lo devuelve `/release_report/search`: con el nombre del archivo.
+  const file = {
+    id: 17001104,
+    begin_date: "2026-10-01T03:00:00Z",
+    end_date: "2026-12-10T02:55:01Z",
+    file_name: "rentos-liberaciones-2026-12-10-025512.csv",
+    created_from: "manual",
+    date_created: "2026-12-09T23:55:12.000-03:00",
+    status: "enabled",
+  };
+  // Como lo devuelve `/release_report/list` desde 2024: el pedido, sin archivo.
+  const task = { id: 99336983670, begin_date: "2026-10-01T03:00:00Z", end_date: "2026-12-10T02:55:01Z", generation_date: "2026-12-09T23:55:02.258-03:00", status: "processed" };
+
+  it("lo encuentra en la búsqueda de archivos", () => {
+    expect(pickMpReport([file], wanted)?.file_name).toBe(file.file_name);
+  });
+
+  it("la lista de pedidos ya no trae el archivo: con ella sola no hay nada para bajar (era el bug)", () => {
+    expect(pickMpReport([task], wanted)).toBeNull();
+  });
+
+  it("acepta que Mercado Pago corra el período a días enteros", () => {
+    const snapped = { ...file, end_date: "2026-12-10T02:59:59Z", begin_date: "2026-10-01T03:00:00Z" };
+    expect(pickMpReport([snapped], wanted)).not.toBeNull();
+    const otherPeriod = { ...file, begin_date: "2026-11-07T03:00:00Z" };
+    expect(pickMpReport([otherPeriod], wanted)).toBeNull();
+  });
+
+  it("no toma un archivo de un pedido anterior ni uno dado de baja", () => {
+    expect(pickMpReport([{ ...file, date_created: "2026-12-08T10:00:00.000-03:00" }], wanted)).toBeNull();
+    expect(pickMpReport([{ ...file, status: "deleted" }], wanted)).toBeNull();
+  });
+
+  it("entre varios, el del período más parecido y después el más nuevo", () => {
+    const a = { ...file, file_name: "a.csv", end_date: "2026-12-10T12:00:00Z" };
+    const b = { ...file, file_name: "b.csv" };
+    const c = { ...file, file_name: "c.csv", date_created: "2026-12-10T00:30:00.000-03:00" };
+    expect(pickMpReport([a, b], wanted)?.file_name).toBe("b.csv");
+    expect(pickMpReport([b, c], wanted)?.file_name).toBe("c.csv");
+  });
+
+  it("dice en qué anda el pedido", () => {
+    expect(describeReportWait([{ ...task, status: "pending" }], wanted)).toMatch(/armando/);
+    expect(describeReportWait([task], wanted)).toMatch(/ya lo armó/);
+    expect(describeReportWait([{ ...task, status: "error" }], wanted)).toMatch(/«error»/);
+    expect(describeReportWait([], wanted)).toMatch(/no muestra el pedido/);
+  });
+});
+
+describe("salidas del reporte de Mercado Pago", () => {
+  const header = "DATE,SOURCE_ID,EXTERNAL_REFERENCE,RECORD_TYPE,DESCRIPTION,NET_CREDIT_AMOUNT,NET_DEBIT_AMOUNT,GROSS_AMOUNT,MP_FEE_AMOUNT,FINANCING_FEE_AMOUNT,SHIPPING_FEE_AMOUNT,TAXES_AMOUNT,COUPON_AMOUNT,INSTALLMENTS,PAYMENT_METHOD";
+
+  it("una transferencia recibida cae en el mismo renglón que trajo la API", () => {
+    const csv = [header, "2026-12-05T10:00:00.000-03:00,123,,release,money_transfer,5000.00,0.00,5000.00,0.00,0.00,0.00,0.00,0.00,1,account_money"].join("\n");
+    const r = parseMpReleaseReport(parseDelimited(csv));
+    expect(r.ok && r.lines[0]).toMatchObject({ external_id: "123:payment", direction: "in", kind: "transferencia" });
+  });
+
+  it("trae los retiros, los pagos y los impuestos como salidas (con las descripciones del glosario de Mercado Pago)", () => {
+    const csv = [
+      header,
+      "2026-12-05T10:00:00.000-03:00,,,initial_available_balance,,100000.00,0.00,100000.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-05T11:00:00.000-03:00,201,,release,payout,0.00,50000.00,-50000.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-05T11:00:00.000-03:00,201,,available_balance,pre_payout_201,100000.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-05T12:00:00.000-03:00,202,,release,payment,0.00,8000.00,-8000.00,0.00,0.00,0.00,0.00,0.00,1,account_money",
+      "2026-12-05T13:00:00.000-03:00,204,,release,tax_withholding_collector,0.00,120.00,-120.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-05T13:05:00.000-03:00,205,,release,tax_withdholding,0.00,300.00,-300.00,0.00,0.00,0.00,0.00,0.00,1,",
+    ].join("\n");
+    const r = parseMpReleaseReport(parseDelimited(csv));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // El renglón de saldo antes/después de un retiro (`available_balance`) no es plata que se movió.
+    expect(r.lines.map((l) => [l.external_id, l.direction, l.kind, l.description, l.amount])).toEqual([
+      ["201:payout@2026-12-05T14:00:00Z", "out", "retiro", "Retiro o transferencia", 50000],
+      ["202:payment", "out", "pago", "Pago", 8000],
+      ["204:tax_withholding_collector@2026-12-05T16:00:00Z", "out", "impuesto", "Impuesto a los débitos y créditos", 120],
+      // `tax_withdholding` (así lo escribe Mercado Pago): retenciones de Ingresos Brutos.
+      ["205:tax_withdholding@2026-12-05T16:05:00Z", "out", "impuesto", "Ingresos Brutos", 300],
+    ]);
+  });
+
+  it("lo que Mercado Pago reserva y suelta no es un pago ni un cobro", () => {
+    const csv = [
+      header,
+      "2026-12-05T10:00:00.000-03:00,301,,release,reserve_for_payment,0.00,8000.00,-8000.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-05T10:05:00.000-03:00,301,,release,payment,0.00,8000.00,-8000.00,0.00,0.00,0.00,0.00,0.00,1,account_money",
+      "2026-12-05T10:05:01.000-03:00,301,,release,reserve_for_payment,8000.00,0.00,8000.00,0.00,0.00,0.00,0.00,0.00,1,",
+      "2026-12-06T09:00:00.000-03:00,302,,release,reserve_for_debt_payment,0.00,2500.00,-2500.00,0.00,0.00,0.00,0.00,0.00,1,",
+    ].join("\n");
+    const r = parseMpReleaseReport(parseDelimited(csv));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.map((l) => [l.external_id, l.kind, l.description])).toEqual([
+      ["301:reserve_for_payment@2026-12-05T13:00:00Z", "otro", "Plata reservada por Mercado Pago"],
+      ["301:payment", "pago", "Pago"],
+      ["301:reserve_for_payment@2026-12-05T13:05:01Z", "otro", "Reserva liberada"],
+      ["302:reserve_for_debt_payment@2026-12-06T12:00:00Z", "otro", "Plata reservada por Mercado Pago"],
+    ]);
+  });
+
+  it("claves estables entre reportes que se pisan: la segunda devolución, sola en el reporte siguiente, no se toma por la primera", () => {
+    const first = parseMpReleaseReport(parseDelimited([header, "2026-12-02T10:00:00.000-03:00,400,,release,refund,0.00,1000.00,-1000.00,0.00,0.00,0.00,0.00,0.00,1,"].join("\n")));
+    const later = parseMpReleaseReport(parseDelimited([header, "2026-12-09T10:00:00.000-03:00,400,,release,refund,0.00,500.00,-500.00,0.00,0.00,0.00,0.00,0.00,1,"].join("\n")));
+    const again = parseMpReleaseReport(parseDelimited([header, "2026-12-02T10:00:00.000-03:00,400,,release,refund,0.00,1000.00,-1000.00,0.00,0.00,0.00,0.00,0.00,1,", "2026-12-09T10:00:00.000-03:00,400,,release,refund,0.00,500.00,-500.00,0.00,0.00,0.00,0.00,0.00,1,"].join("\n")));
+    if (!first.ok || !later.ok || !again.ok) throw new Error("no leyó");
+    expect(later.lines[0].external_id).not.toBe(first.lines[0].external_id);
+    expect(again.lines.map((l) => l.external_id)).toEqual([first.lines[0].external_id, later.lines[0].external_id]);
+  });
+
+  it("un reporte vacío se da por leído; uno con plata que no se pudo leer, no", () => {
+    const empty = parseMpReleaseReport(parseDelimited([header, ",,,initial_available_balance,,100.00,0.00,,,,,,,,", ",,,total,,100.00,0.00,,,,,,,,"].join("\n")));
+    expect(empty).toMatchObject({ ok: false, empty: true });
+    const broken = parseMpReleaseReport(parseDelimited([header, "2026-12-05T10:00:00.000-03:00,,,release,payout,0.00,500.00,-500.00,0.00,0.00,0.00,0.00,0.00,1,"].join("\n")));
+    expect(broken.ok).toBe(false);
+    expect(broken.ok === false && broken.empty).toBeFalsy();
+  });
+});
+
+describe("el cursor del reporte de Mercado Pago", () => {
+  const EVERY = 6 * 3_600_000;
+  const now = Date.parse("2026-12-10T20:00:00Z");
+
+  it("un pedido de los últimos días que se abandona vuelve a pedirse desde el mismo punto (no salta días ni vuelve a octubre)", () => {
+    const begin = "2026-12-07T02:55:01Z";
+    const after = reportCursorAfterFailure(begin);
+    expect(after).toEqual({ report_requested_at: null, report_begin: null, report_end: "2026-12-10T02:55:01.000Z" });
+    expect(planMpReport({ requestedAt: null, begin: after.report_begin, end: after.report_end, syncFrom: "2026-10-01T03:00:00Z" }, now, EVERY)).toMatchObject({ due: true, begin });
+  });
+
+  it("el primero (la historia) también vuelve a pedirse desde que se conectó", () => {
+    const after = reportCursorAfterFailure("2026-10-01T03:00:00+00:00");
+    expect(planMpReport({ requestedAt: null, begin: after.report_begin, end: after.report_end, syncFrom: "2026-10-01T03:00:00Z" }, now, EVERY)).toMatchObject({ due: true, begin: "2026-10-01T03:00:00Z" });
+    expect(reportCursorAfterFailure(null)).toEqual({ report_requested_at: null, report_begin: null, report_end: null });
+  });
+});
+
+describe("etiqueta de lo que cobra la billetera sola", () => {
+  it("propone la etiqueta por el renglón (con lo que escribe mpDescriptionKind)", () => {
+    expect(chargeLabelName("comision", "Comisión")).toBe("Comisiones de cobro");
+    expect(chargeLabelName("impuesto", mpDescriptionKind("tax_iibb_cordoba", "out").label)).toBe("Ingresos Brutos");
+    expect(chargeLabelName("impuesto", mpDescriptionKind("tax_withholding_iva", "out").label)).toBe("IVA");
+    expect(chargeLabelName("impuesto", mpDescriptionKind("tax_withholding_payout", "out").label)).toBe("Gastos bancarios");
+    expect(chargeLabelName("impuesto", mpDescriptionKind("tax_credit_debit", "out").label)).toBe("Gastos bancarios");
+    expect(chargeLabelName("impuesto", mpDescriptionKind("tax_withdholding", "out").label)).toBe("Ingresos Brutos");
+    expect(chargeLabelName("impuesto", "Impuesto")).toBeNull();
+    expect(chargeLabelName("pago", "Pago")).toBeNull();
+  });
+});
+
+describe("desde cuándo se concilia una cuenta", () => {
+  const tz = "America/Argentina/Cordoba";
+  // Las cuatro cuentas de Mercado Pago de Apart CBA arrancaron el 3/12 a las 14:57.
+  const opening = "2026-12-03T17:57:08.212Z";
+
+  it("desde el primer día del mes del saldo inicial, en la hora de la organización", () => {
+    expect(reconcileStartIso(opening, tz)).toBe("2026-12-01T03:00:00.000Z");
+    expect(reconcileStartMonth(opening, tz)).toBe("2026-12");
+    // El 1/12 a las 02:30 UTC todavía es 30/11 en Córdoba: el mes es el de la organización, no el de UTC.
+    expect(reconcileStartIso("2026-12-01T02:30:00Z", tz)).toBe("2026-11-01T03:00:00.000Z");
+    expect(reconcileStartIso(null, tz)).toBeNull();
+  });
+
+  it("octubre y noviembre no cuentan como «sin conciliar»; diciembre sí", () => {
+    const start = reconcileStartIso(opening, tz);
+    expect(countsForReconcile("2026-11-20T15:00:00Z", start)).toBe(false);
+    expect(countsForReconcile("2026-12-01T21:05:13Z", start)).toBe(true);
+    expect(countsForReconcile("2026-10-02T12:00:00Z", null)).toBe(true);
+  });
+
+  it("arma un solo filtro para las cuentas que arrancan el mismo mes", () => {
+    const f = reconcileLinesFilter(
+      [
+        { id: "a", opening_balance_at: opening },
+        { id: "b", opening_balance_at: "2026-12-01T20:00:00Z" },
+        { id: "c", opening_balance_at: null },
+      ],
+      tz,
+    );
+    expect(f).toBe("and(account_id.in.(a,b),occurred_at.gte.2026-12-01T03:00:00.000Z),account_id.in.(c)");
+    expect(reconcileLinesFilter([{ id: "c", opening_balance_at: null }], tz)).toBe("account_id.in.(c)");
+    expect(reconcileLinesFilter([], tz)).toBeNull();
+  });
+
+  it("lo de antes del saldo inicial ya está en ese saldo; en sus últimas 24 h, cargarlo lo sumaría dos veces", () => {
+    expect(openingPosition("2026-12-03T18:00:00Z", opening)).toBeNull();
+    // Un cobro del 2/12 22:12, la víspera del arranque.
+    expect(openingPosition("2026-12-03T01:12:42Z", opening)).toBe("arranque");
+    expect(openingPosition("2026-12-02T01:33:06Z", opening)).toBe("historia");
+    expect(openingPosition("2026-12-02T01:33:06Z", null)).toBeNull();
   });
 });

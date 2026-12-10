@@ -6,6 +6,7 @@ import { can } from "@/lib/permissions";
 import type { AdminMpConnection } from "@/lib/admin/types";
 import type { AdminCtx } from "@/lib/admin/server/access";
 import { loadAccounts, loadBalances, loadEntities } from "@/lib/admin/server/ledger";
+import { linesToReconcileByAccount, resolvedLinesByAccount } from "@/lib/admin/server/reconcile";
 import { mpConfigured } from "@/lib/admin/server/mp";
 
 /** Mensajes fijos para la vuelta de Mercado Pago: lo que llega por la URL nunca se muestra tal cual. */
@@ -21,13 +22,12 @@ export async function AccountsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mp?: st
     loadBalances(ctx),
     loadEntities(ctx),
     ctx.admin.from("admin_mp_connections").select("id, account_id, nickname, status, last_sync_at, last_sync_error, last_sync_summary").eq("organization_id", ctx.orgId).neq("status", "desconectada"),
-    ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).eq("match_status", "pendiente").limit(5000),
-    ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).eq("match_status", "conciliado").limit(5000),
+    linesToReconcileByAccount(ctx),
+    resolvedLinesByAccount(ctx, "conciliados"),
   ]);
   const connByAccount = new Map(((conns.data ?? []) as Array<Pick<AdminMpConnection, "id" | "account_id" | "nickname" | "status" | "last_sync_at" | "last_sync_error" | "last_sync_summary">>).filter((c) => c.account_id).map((c) => [c.account_id!, c]));
-  const pendingBy = new Map<string, number>();
-  for (const r of (pending.data ?? []) as Array<{ account_id: string }>) pendingBy.set(r.account_id, (pendingBy.get(r.account_id) ?? 0) + 1);
-  const withStatement = new Set(((anyLines.data ?? []) as Array<{ account_id: string }>).map((r) => r.account_id));
+  const pendingBy = pending;
+  const withStatement = new Set(anyLines.keys());
 
   const board: BoardAccount[] = accounts.map((a) => {
     const c = connByAccount.get(a.id);
@@ -48,6 +48,8 @@ export async function AccountsScreen({ ctx, sp }: { ctx: AdminCtx; sp: { mp?: st
             last_sync_at: c.last_sync_at,
             last_sync_error: c.last_sync_error,
             onlyIncome: c.last_sync_summary?.report === "sin_permiso" ? (c.last_sync_summary.report_error ?? "Mercado Pago no entregó el reporte.") : null,
+            reportWaiting:
+              c.last_sync_summary?.report === "pedido" || c.last_sync_summary?.report === "esperando" ? (c.last_sync_summary.report_note ?? "Mercado Pago está armando el reporte.") : null,
           }
         : null,
     };

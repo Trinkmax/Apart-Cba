@@ -262,6 +262,8 @@ export interface MpSyncSummary {
   report_error?: string | null;
   /** Hasta cuándo no se le vuelve a pedir después de un rechazo. */
   report_retry_at?: string | null;
+  /** Mientras se espera: en qué anda el pedido según Mercado Pago («lo está armando»…). */
+  report_note?: string | null;
   note?: string | null;
 }
 

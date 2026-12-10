@@ -12,6 +12,7 @@ import type {
   LineSource,
   MatchStatus,
   MpConnectionStatus,
+  MpSyncSummary,
   TaxCondition,
 } from "./types";
 
@@ -121,4 +122,24 @@ export function agoLabel(iso: string | null | undefined, now: number = Date.now(
 
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * Qué pasó con el reporte de Mercado Pago en una sincronización: es lo único
+ * que trae las salidas (retiros, pagos, impuestos). Para el aviso al tocar
+ * «Traer de Mercado Pago».
+ */
+export function mpReportMessage(s: Pick<MpSyncSummary, "report" | "report_note" | "note">): string | undefined {
+  switch (s.report) {
+    case "pedido":
+      return "Le pedí a Mercado Pago el reporte con las salidas (retiros, pagos e impuestos). Lo arma en unos minutos y entra solo.";
+    case "esperando":
+      return `Esperando el reporte con las salidas.${s.report_note ? ` ${s.report_note}` : ""} Entra solo apenas esté.`;
+    case "leido":
+      return `Llegó el reporte de Mercado Pago: ya están las salidas y el saldo de la cuenta.${s.report_note ? ` ${s.report_note}` : ""}`;
+    case "sin_permiso":
+      return "Sólo entraron los cobros: Mercado Pago no entregó el reporte con las salidas. Se vuelve a pedir solo.";
+    default:
+      return s.note ?? undefined;
+  }
 }

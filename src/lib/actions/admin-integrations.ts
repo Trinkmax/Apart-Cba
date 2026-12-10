@@ -36,7 +36,7 @@ export async function connectMercadoPago(accountId: string | null): Promise<Acti
 export async function syncMercadoPago(connectionId: string): Promise<ActionResult<{ summary: MpSyncSummary }>> {
   const r = await adminContext("update");
   if (!r.ok) return r;
-  const result = await syncMpConnection(r.ctx, connectionId);
+  const result = await syncMpConnection(r.ctx, connectionId, { manual: true });
   revalidateModule();
   if (!result.ok) return result;
   return { ok: true, summary: result.summary };

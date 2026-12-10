@@ -7,6 +7,7 @@ import { adminHref } from "@/lib/admin/nav";
 import type { AdminMpConnection } from "@/lib/admin/types";
 import type { AdminCtx } from "@/lib/admin/server/access";
 import { loadAccounts, loadBalances, loadEntities } from "@/lib/admin/server/ledger";
+import { linesToReconcileByAccount, resolvedLinesByAccount } from "@/lib/admin/server/reconcile";
 
 export async function ReconcileIndexScreen({ ctx }: { ctx: AdminCtx }) {
   const [accounts, balances, entities, conns, pending, done] = await Promise.all([
@@ -14,16 +15,12 @@ export async function ReconcileIndexScreen({ ctx }: { ctx: AdminCtx }) {
     loadBalances(ctx),
     loadEntities(ctx),
     ctx.admin.from("admin_mp_connections").select("id, account_id, nickname, status, last_sync_at, reported_balance, reported_balance_at").eq("organization_id", ctx.orgId).neq("status", "desconectada"),
-    ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).eq("match_status", "pendiente").limit(5000),
-    ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId).neq("match_status", "pendiente").limit(5000),
+    // Sólo desde el mes en que arrancó cada cuenta: lo anterior ya está en su saldo inicial.
+    linesToReconcileByAccount(ctx),
+    resolvedLinesByAccount(ctx, "resueltos"),
   ]);
-  const count = (rows: unknown) => {
-    const m = new Map<string, number>();
-    for (const r of (rows ?? []) as Array<{ account_id: string }>) m.set(r.account_id, (m.get(r.account_id) ?? 0) + 1);
-    return m;
-  };
-  const pendingBy = count(pending.data);
-  const doneBy = count(done.data);
+  const pendingBy = pending;
+  const doneBy = done;
   const connBy = new Map(((conns.data ?? []) as Array<Pick<AdminMpConnection, "id" | "account_id" | "nickname" | "status" | "last_sync_at" | "reported_balance" | "reported_balance_at">>).filter((c) => c.account_id).map((c) => [c.account_id!, c]));
   const entityName = new Map(entities.map((e) => [e.id, e.name]));
 

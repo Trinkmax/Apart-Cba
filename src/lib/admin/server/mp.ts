@@ -3,7 +3,20 @@ import { createHash, randomBytes } from "node:crypto";
 import { absoluteUrl } from "@/lib/app-url";
 import type { CashAccount } from "@/lib/types/database";
 import { addMonths } from "../periods";
-import { MP_REPORT_COLUMNS, mpPaymentToLine, parseMpReleaseReport, planMpReport, type MpPayment, type NewLine } from "../statements";
+import {
+  MP_REPORT_COLUMNS,
+  describeReportWait,
+  mpPaymentToLine,
+  mpReportDate,
+  parseMpReleaseReport,
+  pickMpReport,
+  planMpReport,
+  reportCursorAfterFailure,
+  type MpPayment,
+  type MpReportFile,
+  type MpReportRequest,
+  type NewLine,
+} from "../statements";
 import { parseDelimited } from "../tabular";
 import type { AdminMpConnection, MpSyncSummary } from "../types";
 import { adminSystemContext, dbFailure, isUuid, logAdminError, type ActionResult, type AdminCtx } from "./access";
@@ -29,7 +42,10 @@ const AUTH_URL = "https://auth.mercadopago.com/authorization";
 const STATE_TTL_MS = 15 * 60_000;
 /** Los tokens duran 180 días; se renuevan cuando les quedan menos de 30. */
 const REFRESH_BEFORE_MS = 30 * 86_400_000;
-const REPORT_EVERY_MS = 12 * 3_600_000;
+/** Cada cuánto se pide un reporte nuevo solo (trae las salidas: retiros, pagos, impuestos). */
+const REPORT_EVERY_MS = 6 * 3_600_000;
+/** Si una persona toca «Traer de Mercado Pago», alcanza con que el último tenga media hora. */
+const REPORT_EVERY_MANUAL_MS = 30 * 60_000;
 
 export const CONNECTION_COLUMNS =
   "id, organization_id, account_id, mp_user_id, nickname, email, full_name, site_id, access_token_secret_id, refresh_token_secret_id, token_expires_at, scope, live_mode, status, sync_from, synced_until, last_sync_at, last_sync_error, last_sync_summary, report_requested_at, report_begin, report_end, reported_balance, reported_balance_at, connected_by, created_at, updated_at";
@@ -55,7 +71,10 @@ class MpError extends Error {
   }
 }
 
-async function mpFetch(path: string, init: { method?: string; token?: string; body?: unknown; timeoutMs?: number; raw?: boolean } = {}): Promise<unknown> {
+type MpInit = { method?: string; token?: string; body?: unknown; timeoutMs?: number; raw?: boolean };
+
+/** Habla con Mercado Pago y devuelve el código y el cuerpo. Una respuesta de error lanza `MpError`. */
+async function mpRequest(path: string, init: MpInit = {}): Promise<{ status: number; text: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
   try {
@@ -75,16 +94,15 @@ async function mpFetch(path: string, init: { method?: string; token?: string; bo
       let code: string | null = null;
       let message = `Mercado Pago respondió ${res.status}`;
       try {
-        const j = JSON.parse(text) as { error?: string; message?: string; cause?: unknown };
-        code = typeof j.error === "string" ? j.error : null;
+        const j = JSON.parse(text) as { error?: string; message?: string; errorKey?: string; cause?: unknown };
+        code = typeof j.error === "string" ? j.error : typeof j.errorKey === "string" && j.errorKey ? j.errorKey : null;
         if (typeof j.message === "string") message = j.message.slice(0, 200);
       } catch {
         /* no era JSON */
       }
       throw new MpError(message, res.status, code);
     }
-    if (init.raw) return text;
-    return text ? (JSON.parse(text) as unknown) : null;
+    return { status: res.status, text };
   } catch (e) {
     if (e instanceof MpError) throw e;
     if (e instanceof Error && e.name === "AbortError") throw new MpError("Mercado Pago tardó demasiado en responder.", 0, "timeout");
@@ -92,6 +110,12 @@ async function mpFetch(path: string, init: { method?: string; token?: string; bo
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function mpFetch(path: string, init: MpInit = {}): Promise<unknown> {
+  const { text } = await mpRequest(path, init);
+  if (init.raw) return text;
+  return text ? (JSON.parse(text) as unknown) : null;
 }
 
 type TokenResponse = { access_token: string; refresh_token?: string; expires_in?: number; scope?: string; user_id?: number; live_mode?: boolean };
@@ -335,8 +359,6 @@ async function fetchPayments(token: string, mpUserId: number, fromIso: string, t
   return { lines, fetched, truncated };
 }
 
-type ReportItem = { id?: number; begin_date?: string; end_date?: string; file_name?: string | null; status?: string | null; generation_date?: string | null };
-
 /**
  * La configuración del reporte que se crea en una cuenta que nunca lo pidió.
  * Pedir uno sin configuración es lo que rechazaba Mercado Pago en las cuentas
@@ -364,66 +386,165 @@ async function ensureReportConfig(token: string): Promise<boolean> {
   return true;
 }
 
-async function requestReport(token: string, begin: string, end: string): Promise<void> {
-  const body = { begin_date: begin, end_date: end };
+/**
+ * Pide el reporte. 202 = lo arma en segundo plano. 203 = NO lo armó (según la
+ * guía de Mercado Pago hay que volver a pedirlo «con las fechas que indica»; no
+ * documenta cómo las indica): se guarda lo que contestó y se reintenta más tarde.
+ */
+async function requestReport(token: string, begin: string, end: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const post = () => mpRequest("/v1/account/release_report", { method: "POST", token, body: { begin_date: begin, end_date: end } });
+  let res: { status: number; text: string };
   try {
-    await mpFetch("/v1/account/release_report", { method: "POST", token, body });
+    res = await post();
   } catch (e) {
     if (!(e instanceof MpError) || (e.status !== 400 && e.status !== 404)) throw e;
     if (!(await ensureReportConfig(token))) throw e;
-    await mpFetch("/v1/account/release_report", { method: "POST", token, body });
+    res = await post();
   }
+  if (res.status !== 203) return { ok: true };
+  return { ok: false, detail: `Mercado Pago no armó el reporte (203)${res.text ? `: ${res.text.replace(/\s+/g, " ").slice(0, 160)}` : "."}` };
 }
 
-type ReportOutcome = { state: MpSyncSummary["report"]; error: string | null; retryAt: string | null; inserted: number; updated: number; patch: Record<string, unknown> };
+/**
+ * El archivo del reporte pedido, si ya está. Se busca en `/search` (archivos,
+ * con su nombre); si no aparece, `/list` (pedidos) dice en qué anda, y en una
+ * cuenta donde todavía trae el nombre del archivo, también sirve para bajarlo.
+ * Nada de esto abandona el pedido: si una búsqueda falla, se sigue esperando.
+ */
+async function findReportFile(token: string, wanted: MpReportRequest): Promise<{ file: (MpReportFile & { file_name: string }) | null; note: string | null }> {
+  type SearchPage = { results?: MpReportFile[]; paging?: { total?: number } } | MpReportFile[] | null;
+  const search = async (q: URLSearchParams) => {
+    const res = (await mpFetch(`/v1/account/release_report/search?${q.toString()}`, { token })) as SearchPage;
+    return Array.isArray(res) ? { files: res, total: res.length } : { files: res?.results ?? [], total: res?.paging?.total ?? 0 };
+  };
+  const notes: string[] = [];
+  const failed = (what: string, e: unknown) => {
+    if (!(e instanceof MpError) || e.status === 401) throw e;
+    notes.push(e.status ? `${what} respondió ${e.status}${e.code ? ` (${e.code})` : ""}.` : `${what} no respondió (${e.code ?? "error de red"}).`);
+  };
+  try {
+    // Los más nuevos primero; si la cuenta tiene más de una página, se buscan los creados desde el pedido.
+    const first = await search(new URLSearchParams({ limit: "50", offset: "0" }));
+    const file = pickMpReport(first.files, wanted);
+    if (file) return { file, note: null };
+    if (first.total > first.files.length) {
+      const since = new Date(Date.parse(wanted.requestedAt) - 15 * 60_000).toISOString();
+      const recent = await search(new URLSearchParams({ range: "date_created", range_begin_date: mpReportDate(since), range_end_date: mpReportDate(new Date().toISOString()), limit: "50", offset: "0" }));
+      const again = pickMpReport(recent.files, wanted);
+      if (again) return { file: again, note: null };
+    }
+  } catch (e) {
+    failed("La búsqueda de archivos", e);
+  }
+  let tasks: MpReportFile[] = [];
+  try {
+    const res = (await mpFetch("/v1/account/release_report/list", { token })) as MpReportFile[] | null;
+    tasks = Array.isArray(res) ? res : [];
+  } catch (e) {
+    failed("La lista de pedidos", e);
+  }
+  const legacy = pickMpReport(tasks, wanted);
+  if (legacy) return { file: legacy, note: null };
+  return { file: null, note: [describeReportWait(tasks, wanted), ...notes].join(" ") };
+}
 
-/** Pide el reporte de liberaciones y, si ya hay uno listo del período pedido, lo lee. */
-async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashAccount, token: string): Promise<ReportOutcome> {
-  const out: ReportOutcome = { state: null, error: null, retryAt: null, inserted: 0, updated: 0, patch: {} };
+type ReportOutcome = {
+  state: MpSyncSummary["report"];
+  error: string | null;
+  retryAt: string | null;
+  note: string | null;
+  inserted: number;
+  updated: number;
+  patch: Record<string, unknown>;
+};
+
+/** Un pedido que no aparece en un día no va a aparecer: se abandona y se pide otro desde el mismo punto. */
+const REPORT_GIVE_UP_MS = 24 * 3_600_000;
+
+/**
+ * Pide el reporte de liberaciones y, si ya está el archivo del período pedido,
+ * lo lee. Es lo único que trae las salidas: nunca se da por leído un período
+ * que no entró entero (ver `reportCursorAfterFailure`).
+ */
+async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashAccount, token: string, everyMs: number): Promise<ReportOutcome> {
+  const out: ReportOutcome = { state: null, error: null, retryAt: null, note: null, inserted: 0, updated: 0, patch: {} };
   const prev = conn.last_sync_summary;
   if (prev?.report_retry_at && Date.parse(prev.report_retry_at) > Date.now()) {
     // Rechazado hace poco: se sigue mostrando el motivo hasta volver a probar.
     return { ...out, state: "sin_permiso", error: prev.report_error ?? null, retryAt: prev.report_retry_at };
   }
+  const retryLater = () => new Date(Date.now() + REPORT_RETRY_MS).toISOString();
+  const pending = Boolean(conn.report_requested_at && conn.report_begin && conn.report_end);
   try {
-    if (conn.report_requested_at && conn.report_begin && conn.report_end) {
-      const list = ((await mpFetch("/v1/account/release_report/list", { token })) as ReportItem[] | null) ?? [];
-      const wanted = list
-        .filter((r) => r.file_name && r.begin_date && r.end_date)
-        .filter((r) => Math.abs(Date.parse(r.begin_date!) - Date.parse(conn.report_begin!)) < 2000 && Math.abs(Date.parse(r.end_date!) - Date.parse(conn.report_end!)) < 2000)
-        .sort((a, b) => Date.parse(b.generation_date ?? "") - Date.parse(a.generation_date ?? ""))[0];
-      if (!wanted) {
-        // Un reporte que no aparece en un día no va a aparecer: se pide otro, desde que se conectó (el `external_id` evita duplicados).
-        if (Date.now() - Date.parse(conn.report_requested_at) > 24 * 3_600_000) out.patch = { report_requested_at: null, report_begin: null, report_end: null };
-        return { ...out, state: "esperando" };
+    if (pending) {
+      const wanted: MpReportRequest = { begin: conn.report_begin!, end: conn.report_end!, requestedAt: conn.report_requested_at! };
+      const stale = Date.now() - Date.parse(wanted.requestedAt) > REPORT_GIVE_UP_MS;
+      const found = await findReportFile(token, wanted);
+      if (!found.file) {
+        if (stale) out.patch = reportCursorAfterFailure(conn.report_begin);
+        return { ...out, state: "esperando", note: found.note };
       }
-      const csv = (await mpFetch(`/v1/account/release_report/${encodeURIComponent(wanted.file_name!)}`, { token, raw: true, timeoutMs: 25_000 })) as string;
+      let csv: string;
+      try {
+        csv = (await mpFetch(`/v1/account/release_report/${encodeURIComponent(found.file.file_name)}`, { token, raw: true, timeoutMs: 25_000 })) as string;
+      } catch (e) {
+        // Figura pero todavía no se puede bajar: se sigue esperando (hasta un día), sin perder el pedido.
+        if (e instanceof MpError && e.status === 404) {
+          if (stale) out.patch = reportCursorAfterFailure(conn.report_begin);
+          return { ...out, state: "esperando", note: "Mercado Pago ya armó el reporte; el archivo todavía no se puede bajar." };
+        }
+        throw e;
+      }
       const parsed = parseMpReleaseReport(parseDelimited(csv));
       if (!parsed.ok) {
-        out.patch = { report_requested_at: null };
-        return { ...out, state: "sin_permiso", error: `No pude leer el reporte: ${parsed.error}`, retryAt: new Date(Date.now() + REPORT_RETRY_MS).toISOString() };
+        // Un período sin movimientos también es «leído»: no hay nada que traer.
+        if (parsed.empty) {
+          out.patch = { report_requested_at: null, report_begin: null };
+          return { ...out, state: "leido" };
+        }
+        out.patch = reportCursorAfterFailure(conn.report_begin);
+        return { ...out, state: "sin_permiso", error: `No pude leer el reporte: ${parsed.error}`, retryAt: retryLater() };
       }
       const r = await upsertLines(ctx, account, parsed.lines, conn.id);
+      const lost = r.failed === 1 ? "un movimiento" : `${r.failed} movimientos`;
+      if (r.failed > 0 && !stale) {
+        // No se da por leído lo que no se guardó: el pedido queda y en la próxima vuelta se vuelve a leer (lo ya guardado no se duplica).
+        return { ...out, state: "esperando", note: `No pude guardar ${lost} del reporte: lo vuelvo a leer.`, inserted: r.inserted, updated: r.updated };
+      }
       // Sin `report_begin` = leído hasta `report_end` (ver planMpReport).
       out.patch = { report_requested_at: null, report_begin: null };
       if (parsed.closingBalance !== null) Object.assign(out.patch, { reported_balance: parsed.closingBalance, reported_balance_at: conn.report_end });
-      return { ...out, state: "leido", inserted: r.inserted, updated: r.updated };
+      const unreadable = parsed.unreadable ?? 0;
+      return {
+        ...out,
+        state: "leido",
+        inserted: r.inserted,
+        updated: r.updated,
+        note:
+          [
+            r.failed > 0 ? `Después de un día de reintentos, no pude guardar ${lost} del reporte.` : null,
+            unreadable > 0 ? `${unreadable === 1 ? "Un movimiento" : `${unreadable} movimientos`} del reporte no se pudieron leer (sin fecha o sin número de operación).` : null,
+          ]
+            .filter(Boolean)
+            .join(" ") || null,
+      };
     }
-    const plan = planMpReport(
-      { requestedAt: conn.report_requested_at, begin: conn.report_begin, end: conn.report_end, syncFrom: conn.sync_from },
-      Date.now(),
-      REPORT_EVERY_MS,
-    );
+    const plan = planMpReport({ requestedAt: conn.report_requested_at, begin: conn.report_begin, end: conn.report_end, syncFrom: conn.sync_from }, Date.now(), everyMs);
     if (!plan.due) return out;
-    await requestReport(token, plan.begin, plan.end);
+    const asked = await requestReport(token, plan.begin, plan.end);
+    if (!asked.ok) {
+      logAdminError("mp.report.203", new Error(asked.detail));
+      return { ...out, state: "sin_permiso", error: asked.detail.slice(0, 240), retryAt: retryLater() };
+    }
     out.patch = { report_requested_at: new Date().toISOString(), report_begin: plan.begin, report_end: plan.end };
     return { ...out, state: "pedido" };
   } catch (e) {
     if (e instanceof MpError && (e.status === 403 || e.status === 404 || e.status === 400)) {
-      // Se sigue con los pagos de la API, se guarda lo que contestó y no se toca la ventana: la historia se pide igual cuando ande.
+      // Se sigue con los pagos de la API y se guarda lo que contestó. Un pedido que estaba esperando
+      // vuelve al punto de antes (nunca se saltea un período); si falló al pedirlo, no hay nada que mover.
       logAdminError("mp.report", e);
-      out.patch = { report_requested_at: null };
-      return { ...out, state: "sin_permiso", error: `${e.status} · ${e.message}`.slice(0, 240), retryAt: new Date(Date.now() + REPORT_RETRY_MS).toISOString() };
+      out.patch = pending ? reportCursorAfterFailure(conn.report_begin) : {};
+      return { ...out, state: "sin_permiso", error: `${e.status} · ${e.message}`.slice(0, 240), retryAt: retryLater() };
     }
     throw e;
   }
@@ -432,7 +553,7 @@ async function syncReport(ctx: AdminCtx, conn: AdminMpConnection, account: CashA
 export type MpSyncResult = ActionResult<{ summary: MpSyncSummary; accountId: string | null }>;
 
 /** Trae lo nuevo de una cuenta conectada y concilia lo que coincide. Nunca lanza. */
-export async function syncMpConnection(ctx: AdminCtx, connectionId: string): Promise<MpSyncResult> {
+export async function syncMpConnection(ctx: AdminCtx, connectionId: string, opts: { manual?: boolean } = {}): Promise<MpSyncResult> {
   if (!isUuid(connectionId)) return { ok: false, error: "Conexión inválida." };
   const { data } = await ctx.admin.from("admin_mp_connections").select(CONNECTION_COLUMNS).eq("id", connectionId).eq("organization_id", ctx.orgId).maybeSingle();
   const conn = data as AdminMpConnection | null;
@@ -450,7 +571,7 @@ export async function syncMpConnection(ctx: AdminCtx, connectionId: string): Pro
   const run = async (token: string) => {
     const payments = await fetchPayments(token, conn.mp_user_id, fromIso, nowIso);
     const up = await upsertLines(ctx, account, payments.lines, conn.id);
-    const report = await syncReport(ctx, conn, account, token);
+    const report = await syncReport(ctx, conn, account, token, opts.manual ? REPORT_EVERY_MANUAL_MS : REPORT_EVERY_MS);
     const matched = await autoMatchAccount(ctx, account.id);
     const summary: MpSyncSummary = {
       fetched: payments.fetched,
@@ -460,6 +581,7 @@ export async function syncMpConnection(ctx: AdminCtx, connectionId: string): Pro
       report: report.state,
       report_error: report.error,
       report_retry_at: report.retryAt,
+      report_note: report.note,
       note: payments.truncated ? "Hay más de 1.000 pagos en una semana: puede faltar alguno hasta que llegue el reporte." : null,
     };
     await markConnection(ctx, conn.id, { status: "activa", synced_until: nowIso, last_sync_at: nowIso, last_sync_error: null, last_sync_summary: summary, ...report.patch });
@@ -501,18 +623,21 @@ export async function disconnectMp(ctx: AdminCtx, connectionId: string): Promise
 /**
  * Lo que corre solo cada pocos minutos: sincroniza las conexiones que hace más
  * de media hora que no se miran, de a pocas por vuelta para no pasarse de tiempo.
+ * Una que espera un reporte se vuelve a mirar a los pocos minutos: Mercado Pago
+ * lo arma en un rato y es lo que trae las salidas.
  */
 export async function runMpBackgroundSync(limit = 3): Promise<{ synced: number; failed: number }> {
   if (!mpConfigured()) return { synced: 0, failed: 0 };
   const { createAdminClient } = await import("@/lib/supabase/server");
   const admin = createAdminClient();
   const cutoff = new Date(Date.now() - 30 * 60_000).toISOString();
+  const waitingCutoff = new Date(Date.now() - 4 * 60_000).toISOString();
   const { data } = await admin
     .from("admin_mp_connections")
     .select("id, organization_id, connected_by")
     .in("status", ["activa", "error"])
     .not("account_id", "is", null)
-    .or(`last_sync_at.is.null,last_sync_at.lt.${cutoff}`)
+    .or(`last_sync_at.is.null,last_sync_at.lt.${cutoff},and(report_requested_at.not.is.null,last_sync_at.lt.${waitingCutoff})`)
     .order("last_sync_at", { ascending: true, nullsFirst: true })
     .limit(limit);
   let synced = 0;

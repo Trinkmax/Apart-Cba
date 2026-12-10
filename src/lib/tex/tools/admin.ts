@@ -16,6 +16,7 @@ import { docTitle } from "@/lib/admin/comprobantes";
 import { ARCA_STATUS_META, MP_STATUS_META, agoLabel, plural } from "@/lib/admin/labels";
 import { adminHref } from "@/lib/admin/nav";
 import { addMonths, isMonthKey, monthLabel, monthRangeIso, percentChange } from "@/lib/admin/periods";
+import { countsForReconcile, reconcileStartIso } from "@/lib/admin/reconcile-window";
 import { summarizeExpenses } from "@/lib/admin/summary";
 import type { AdminDocument } from "@/lib/admin/types";
 import { adminContext } from "@/lib/admin/server/access";
@@ -347,7 +348,9 @@ export const conciliacion = defineRead({
       m.ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", m.ctx.orgId).neq("match_status", "pendiente").limit(5000),
     ]);
     type Line = { account_id: string; direction: "in" | "out"; amount: number | string; occurred_at: string; description: string | null; counterparty: string | null };
-    const lines = (pending.data ?? []) as Line[];
+    // Lo mismo que la pestaña: desde el mes del saldo inicial de cada cuenta (lo anterior ya está en ese saldo).
+    const startBy = new Map(accounts.map((a) => [a.id, reconcileStartIso(a.opening_balance_at, m.ctx.tz)]));
+    const lines = ((pending.data ?? []) as Line[]).filter((l) => countsForReconcile(l.occurred_at, startBy.get(l.account_id) ?? null));
     const started = new Set([...((done.data ?? []) as Array<{ account_id: string }>).map((d) => d.account_id), ...lines.map((l) => l.account_id)]);
     const connBy = new Map(((conns.data ?? []) as Array<{ account_id: string | null; nickname: string | null; status: keyof typeof MP_STATUS_META; last_sync_at: string | null; last_sync_error: string | null; reported_balance: number | string | null }>).filter((c) => c.account_id).map((c) => [c.account_id!, c]));
     const rows = accounts
@@ -713,7 +716,11 @@ export const conciliarCuenta = defineWrite({
     if (!m.ok) return m;
     const a = await resolveAccount(input.cuenta);
     if (a.ok !== true) return a;
-    const { count } = await m.ctx.admin.from("admin_statement_lines").select("id", { count: "exact", head: true }).eq("organization_id", m.ctx.orgId).eq("account_id", a.value.id).eq("match_status", "pendiente");
+    // Desde el mes de su saldo inicial, igual que la pestaña (lo anterior ya está en ese saldo).
+    const start = reconcileStartIso(a.value.opening_balance_at, m.ctx.tz);
+    let q = m.ctx.admin.from("admin_statement_lines").select("id", { count: "exact", head: true }).eq("organization_id", m.ctx.orgId).eq("account_id", a.value.id).eq("match_status", "pendiente");
+    if (start) q = q.gte("occurred_at", start);
+    const { count } = await q;
     if (!count) return { ok: false, error: `${a.value.name} no tiene movimientos del extracto sin conciliar.` };
     return {
       ok: true,

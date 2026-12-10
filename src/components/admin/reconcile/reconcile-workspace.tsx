@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, EyeOff, FileUp, Link2, Loader2, PlusCircle, RefreshCw, Search, Undo2, Wand2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, EyeOff, FileUp, History, Link2, Loader2, PlusCircle, RefreshCw, Search, Undo2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,8 +25,8 @@ import {
   unmatchStatementLine,
   type CreateFromLineInput,
 } from "@/lib/actions/admin-reconcile";
-import { CATEGORY_GROUPS, GROUP_META } from "@/lib/admin/categories";
-import { LINE_KIND_LABEL, agoLabel, plural } from "@/lib/admin/labels";
+import { CATEGORY_GROUPS, GROUP_META, chargeLabelName, findCategoryByName } from "@/lib/admin/categories";
+import { LINE_KIND_LABEL, agoLabel, mpReportMessage, plural } from "@/lib/admin/labels";
 import type { ReconciliationTotals } from "@/lib/admin/matching";
 import type { CategoryGroup, LineKind, MatchStatus } from "@/lib/admin/types";
 
@@ -48,6 +48,10 @@ export type WsLine = {
   matchKind: "auto" | "manual" | "creado" | null;
   note: string | null;
   feePending: number | null;
+  /** Antes del saldo inicial de la cuenta: «historia» se puede cargar sin cambiar el saldo; «arranque» no (sumaría dos veces). */
+  opening: null | "historia" | "arranque";
+  /** Conciliado y de antes del saldo inicial, pero su movimiento de Caja suma igual: está dos veces en el saldo. */
+  doubled: null | "fecha" | "saldo_inicial";
   movement: WsMovement | null;
   suggestions: Array<{ movement: WsMovement; exact: boolean; basis: "neto" | "bruto"; dayDiff: number; amountDiff: number }>;
 };
@@ -167,7 +171,8 @@ function CreateDialog({ line, currency, categories, otherAccounts, onClose, onDo
   // (aunque llegue por transferencia: así pagan los huéspedes); un retiro va a otra cuenta nuestra; el resto de lo
   // que sale es un gasto. Proponer «transferencia entre cuentas» para todo lo que dice «transferencia» cargaba mal.
   const [kind, setKind] = React.useState<"gasto" | "ingreso" | "transferencia">(() => (line.direction === "in" ? "ingreso" : line.kind === "retiro" ? "transferencia" : "gasto"));
-  const [categoryId, setCategoryId] = React.useState("");
+  // Lo que cobra la billetera sola (comisión, Ingresos Brutos, IVA, impuesto al cheque) ya viene con su etiqueta.
+  const [categoryId, setCategoryId] = React.useState(() => findCategoryByName(chargeLabelName(line.kind, line.description), categories)?.id ?? "");
   const [supplier, setSupplier] = React.useState(() => (line.direction === "out" ? (line.counterparty ?? "") : ""));
   const [description, setDescription] = React.useState(() => [line.description, line.direction === "in" ? line.counterparty : null].filter(Boolean).join(" · "));
   const [other, setOther] = React.useState("");
@@ -270,6 +275,11 @@ function CreateDialog({ line, currency, categories, otherAccounts, onClose, onDo
               ¿Es el cobro de una reserva? Entonces no lo cargues acá: registralo desde la reserva (así baja su saldo) y después tocá «Conciliar solo».
             </p>
           ) : null}
+          {line.opening === "historia" ? (
+            <p className="rounded-xl bg-muted px-3 py-2 text-[12.5px] leading-relaxed text-muted-foreground">
+              Es de antes del saldo inicial de la cuenta: queda cargado con su fecha, en la historia, y no cambia el saldo de hoy (esa plata ya estaba en el saldo inicial).
+            </p>
+          ) : null}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
@@ -297,7 +307,9 @@ export function ReconcileWorkspace({
   orphans,
   totals,
   feesPending,
+  doubled,
   connection,
+  openingLabel,
   categories,
   otherAccounts,
   canWrite,
@@ -309,7 +321,10 @@ export function ReconcileWorkspace({
   orphans: WsMovement[];
   totals: ReconciliationTotals;
   feesPending: { count: number; total: number };
+  doubled: { count: number; total: number };
   connection: { id: string; status: string; last_sync_at: string | null } | null;
+  /** «3/12 14:57»: cuándo arrancó el saldo de la cuenta. */
+  openingLabel: string | null;
   categories: Category[];
   otherAccounts: Array<{ id: string; name: string }>;
   canWrite: boolean;
@@ -356,7 +371,9 @@ export function ReconcileWorkspace({
     run("sync", async () => {
       const r = await syncMercadoPago(connection!.id);
       if (!r.ok) return void toast.error(r.error);
-      toast.success(r.summary.inserted ? `${plural(r.summary.inserted, "movimiento nuevo", "movimientos nuevos")} de Mercado Pago.` : "Mercado Pago no tiene movimientos nuevos.");
+      toast.success(r.summary.inserted ? `${plural(r.summary.inserted, "movimiento nuevo", "movimientos nuevos")} de Mercado Pago.` : "Mercado Pago no tiene movimientos nuevos.", {
+        description: mpReportMessage(r.summary),
+      });
       refresh();
     });
   const match = (lineId: string, movementId: string) =>
@@ -373,9 +390,9 @@ export function ReconcileWorkspace({
       if (r.keptMovement) toast.message("Deshecho. El movimiento que se había creado sigue en Caja: borralo desde ahí si no corresponde.");
       refresh();
     });
-  const ignore = (line: WsLine, ignored: boolean) =>
+  const ignore = (line: WsLine, ignored: boolean, note?: string) =>
     run(line.id, async () => {
-      const r = await ignoreStatementLine(line.id, ignored);
+      const r = await ignoreStatementLine(line.id, ignored, note ?? null);
       if (!r.ok) return void toast.error(r.error);
       refresh();
     });
@@ -461,6 +478,36 @@ export function ReconcileWorkspace({
         </div>
       ) : null}
 
+      {doubled.count > 0 ? (
+        <div className="rounded-2xl border border-rose-400/50 bg-rose-500/[0.07] px-4 py-3">
+          <p className="text-[13px] leading-relaxed text-rose-950 dark:text-rose-100">
+            <strong>
+              {doubled.count === 1 ? "Un movimiento suma" : `${doubled.count} movimientos suman`} dos veces al saldo: {money(doubled.total, currency)} de más.
+            </strong>{" "}
+            La plata entró antes del saldo inicial{openingLabel ? ` (${openingLabel})` : ""}, que ya la incluye, y en Caja quedó con una fecha que vuelve a sumarla.
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {lines
+              .filter((l) => l.doubled && l.movement)
+              .map((l) => (
+                <li key={l.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12.5px] text-rose-950/90 dark:text-rose-100/90">
+                  <span className="min-w-0">
+                    {l.movement!.description ?? l.movement!.party ?? l.counterparty ?? "Movimiento"} · entró el {day(l.ymd)}
+                    {l.time ? ` ${l.time}` : ""}, en Caja figura el {day(l.movement!.ymd)}
+                  </span>
+                  <span className="shrink-0 tabular-nums">
+                    {money(l.movement!.amount, currency)} ·{" "}
+                    {l.doubled === "fecha" ? `corregí su fecha en Caja al ${day(l.ymd)}` : "bajá el saldo inicial por ese importe (en Arqueo)"}
+                  </span>
+                </li>
+              ))}
+          </ul>
+          <Link href={`/dashboard/caja/${accountId}`} className="mt-2 inline-block text-[12.5px] font-medium text-rose-800 underline-offset-2 hover:underline dark:text-rose-200">
+            Abrir la cuenta en Caja
+          </Link>
+        </div>
+      ) : null}
+
       {tab === "resolver" ? (
         pending.length + orphans.length === 0 ? (
           totals.lines === 0 ? (
@@ -483,6 +530,15 @@ export function ReconcileWorkspace({
                     return (
                       <li key={l.id} className="rounded-2xl border bg-card p-3.5">
                         {lineHead(l)}
+                        {l.opening ? (
+                          <p className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-muted/60 px-2.5 py-2 text-[12px] leading-relaxed text-muted-foreground">
+                            <History size={13} className="mt-0.5 shrink-0" />
+                            <span>
+                              Es de antes del saldo inicial de la cuenta{openingLabel ? ` (${openingLabel})` : ""}: esta plata ya está contada en ese saldo.
+                              {l.opening === "arranque" ? " Cargarla ahora la sumaría dos veces." : ""}
+                            </span>
+                          </p>
+                        ) : null}
                         {best ? (
                           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-indigo-500/[0.06] p-2.5">
                             <div className="min-w-0 flex-1">
@@ -504,12 +560,21 @@ export function ReconcileWorkspace({
                             <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => setPicking(l)} disabled={busy !== null}>
                               <Search size={13} /> {best ? "Es otro" : "Buscar en Caja"}
                             </Button>
-                            <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => setCreating(l)} disabled={busy !== null}>
-                              <PlusCircle size={13} /> Falta en el sistema
-                            </Button>
-                            <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-muted-foreground" onClick={() => void ignore(l, true)} disabled={busy !== null} title="No es un movimiento del negocio (un gasto personal en una cuenta personal, por ejemplo)">
-                              <EyeOff size={13} /> No va
-                            </Button>
+                            {l.opening ? (
+                              <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => void ignore(l, true, "Ya estaba en el saldo inicial de la cuenta.")} disabled={busy !== null}>
+                                {busy === l.id ? <Loader2 size={13} className="animate-spin" /> : <History size={13} />} Ya está en el saldo inicial
+                              </Button>
+                            ) : null}
+                            {l.opening !== "arranque" ? (
+                              <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => setCreating(l)} disabled={busy !== null}>
+                                <PlusCircle size={13} /> Falta en el sistema
+                              </Button>
+                            ) : null}
+                            {!l.opening ? (
+                              <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-muted-foreground" onClick={() => void ignore(l, true)} disabled={busy !== null} title="No es un movimiento del negocio (un gasto personal en una cuenta personal, por ejemplo)">
+                                <EyeOff size={13} /> No va
+                              </Button>
+                            ) : null}
                           </div>
                         ) : null}
                       </li>

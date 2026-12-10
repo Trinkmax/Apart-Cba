@@ -1,8 +1,10 @@
 import "server-only";
+import { countsInBalance } from "@/lib/cash/control";
 import { ymdInTz, zonedTimeToUtc } from "@/lib/dates";
 import type { CashAccount, CashMovement } from "@/lib/types/database";
 import { findCandidates, matchStatement, reconciliationTotals, type MatchCandidate, type ReconciliationTotals } from "../matching";
 import { addMonths, monthRangeIso } from "../periods";
+import { openingPosition, reconcileLinesFilter, reconcileStartMonth } from "../reconcile-window";
 import type { NewLine } from "../statements";
 import type { AdminCategory, AdminMpConnection, AdminStatementLine, LineSource } from "../types";
 import { num, round2 } from "../types";
@@ -38,7 +40,14 @@ function occurredIso(line: NewLine, tz: string): string {
   return zonedTimeToUtc(line.occurred.ymd, line.occurred.time ?? "12:00", tz).toISOString();
 }
 
-export type UpsertSummary = { total: number; inserted: number; updated: number; skipped: number };
+export type UpsertSummary = {
+  total: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  /** Renglones nuevos que no se pudieron guardar (no por repetidos): quien llama no puede darlos por leídos. */
+  failed: number;
+};
 
 /**
  * Guarda renglones de extracto sin duplicar (por `external_id`). Lo que ya
@@ -46,7 +55,7 @@ export type UpsertSummary = { total: number; inserted: number; updated: number; 
  * cambia de importe una vez conciliado.
  */
 export async function upsertLines(ctx: AdminCtx, account: CashAccount, lines: NewLine[], connectionId: string | null = null): Promise<UpsertSummary> {
-  const summary: UpsertSummary = { total: lines.length, inserted: 0, updated: 0, skipped: 0 };
+  const summary: UpsertSummary = { total: lines.length, inserted: 0, updated: 0, skipped: 0, failed: 0 };
   const usable = lines.filter((l) => {
     const ok = !l.currency || l.currency === account.currency;
     if (!ok) summary.skipped++;
@@ -96,7 +105,10 @@ export async function upsertLines(ctx: AdminCtx, account: CashAccount, lines: Ne
       for (const row of batch) {
         const { error: one } = await ctx.admin.from("admin_statement_lines").insert(row);
         if (!one) summary.inserted++;
-        else if (!/admin_statement_lines_ext_key/.test(one.message)) logAdminError("upsertLines.insert", one);
+        else if (!/admin_statement_lines_ext_key/.test(one.message)) {
+          summary.failed++;
+          logAdminError("upsertLines.insert", one);
+        }
       }
     } else summary.inserted += batch.length;
   }
@@ -121,14 +133,14 @@ export async function upsertLines(ctx: AdminCtx, account: CashAccount, lines: Ne
   return summary;
 }
 
-type MovementLite = { id: string; occurred_at: string; direction: "in" | "out"; amount: number; description: string | null; category: string; party: string | null };
+type MovementLite = { id: string; occurred_at: string; created_at: string; direction: "in" | "out"; amount: number; description: string | null; category: string; party: string | null };
 
 async function loadAccountMovements(ctx: AdminCtx, accountId: string, fromIso: string, toIso: string): Promise<MovementLite[]> {
   const out: MovementLite[] = [];
   for (let from = 0; from < 20_000; from += 1000) {
     const { data, error } = await ctx.admin
       .from("v_cash_movements_search")
-      .select("id, occurred_at, direction, amount, description, category, party_name")
+      .select("id, occurred_at, created_at, direction, amount, description, category, party_name")
       .eq("organization_id", ctx.orgId)
       .eq("account_id", accountId)
       .gte("occurred_at", fromIso)
@@ -137,8 +149,8 @@ async function loadAccountMovements(ctx: AdminCtx, accountId: string, fromIso: s
       .order("id", { ascending: false })
       .range(from, from + 999);
     if (error) throw new Error(error.message);
-    const page = (data ?? []) as unknown as Array<{ id: string; occurred_at: string; direction: "in" | "out"; amount: number | string; description: string | null; category: string; party_name: string | null }>;
-    out.push(...page.map((m) => ({ id: m.id, occurred_at: m.occurred_at, direction: m.direction, amount: num(m.amount), description: m.description, category: m.category, party: m.party_name?.trim() || null })));
+    const page = (data ?? []) as unknown as Array<{ id: string; occurred_at: string; created_at: string; direction: "in" | "out"; amount: number | string; description: string | null; category: string; party_name: string | null }>;
+    out.push(...page.map((m) => ({ id: m.id, occurred_at: m.occurred_at, created_at: m.created_at, direction: m.direction, amount: num(m.amount), description: m.description, category: m.category, party: m.party_name?.trim() || null })));
     if (page.length < 1000) break;
   }
   return out;
@@ -190,6 +202,65 @@ export async function autoMatchAccount(ctx: AdminCtx, accountId: string): Promis
   return matched;
 }
 
+// ── Lo que pide conciliar ────────────────────────────────────────────────────
+
+/** Las cuentas activas con su saldo inicial (de ahí sale desde cuándo se concilia cada una). */
+async function reconcileAccounts(ctx: AdminCtx): Promise<Array<{ id: string; opening_balance_at: string | null }>> {
+  const { data } = await ctx.admin.from("cash_accounts").select("id, opening_balance_at").eq("organization_id", ctx.orgId).eq("active", true);
+  return (data ?? []) as Array<{ id: string; opening_balance_at: string | null }>;
+}
+
+/**
+ * Cuántos renglones piden conciliar: pendientes, de una cuenta activa y desde
+ * el mes en que arrancó su saldo (`reconcileStartIso`). Lo anterior ya está en
+ * el saldo inicial: contarlo llenaba la pestaña de «99+» con octubre.
+ */
+export async function countLinesToReconcile(ctx: AdminCtx): Promise<number> {
+  const filter = reconcileLinesFilter(await reconcileAccounts(ctx), ctx.tz);
+  if (!filter) return 0;
+  const { count } = await ctx.admin.from("admin_statement_lines").select("id", { count: "exact", head: true }).eq("organization_id", ctx.orgId).eq("match_status", "pendiente").or(filter);
+  return count ?? 0;
+}
+
+/**
+ * Renglones ya resueltos por cuenta: conciliados, o conciliados + «no va».
+ * Paginado: PostgREST corta en 1000 filas sin avisar, y con el reporte de
+ * Mercado Pago una sola cuenta trae cientos.
+ */
+export async function resolvedLinesByAccount(ctx: AdminCtx, which: "conciliados" | "resueltos"): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let from = 0; from < 50_000; from += 1000) {
+    let q = ctx.admin.from("admin_statement_lines").select("account_id").eq("organization_id", ctx.orgId);
+    q = which === "conciliados" ? q.eq("match_status", "conciliado") : q.neq("match_status", "pendiente");
+    const { data } = await q.order("id").range(from, from + 999);
+    const page = (data ?? []) as Array<{ account_id: string }>;
+    for (const r of page) out.set(r.account_id, (out.get(r.account_id) ?? 0) + 1);
+    if (page.length < 1000) break;
+  }
+  return out;
+}
+
+/** Lo mismo que `countLinesToReconcile`, por cuenta. */
+export async function linesToReconcileByAccount(ctx: AdminCtx): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const filter = reconcileLinesFilter(await reconcileAccounts(ctx), ctx.tz);
+  if (!filter) return out;
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data } = await ctx.admin
+      .from("admin_statement_lines")
+      .select("account_id")
+      .eq("organization_id", ctx.orgId)
+      .eq("match_status", "pendiente")
+      .or(filter)
+      .order("id")
+      .range(from, from + 999);
+    const page = (data ?? []) as Array<{ account_id: string }>;
+    for (const r of page) out.set(r.account_id, (out.get(r.account_id) ?? 0) + 1);
+    if (page.length < 1000) break;
+  }
+  return out;
+}
+
 // ── La pantalla ──────────────────────────────────────────────────────────────
 
 export type LineView = LineRow & {
@@ -197,6 +268,16 @@ export type LineView = LineRow & {
   suggestions: Array<MatchCandidate & { movement: MovementLite }>;
   /** Conciliado contra el bruto y todavía falta cargar la comisión que se quedó la billetera. */
   fee_pending: number | null;
+  /** Antes del saldo inicial de la cuenta (ver `openingPosition`): esa plata ya está en el saldo de arranque. */
+  opening: null | "historia" | "arranque";
+  /**
+   * Conciliado, de antes del saldo inicial, y su movimiento de Caja igual suma
+   * al saldo (fecha posterior, o cargado después con fecha de las 24 h previas):
+   * esa plata está dos veces. «fecha» = se arregla poniéndole al movimiento la
+   * fecha real (la del extracto); «saldo_inicial» = ni así deja de sumar
+   * (`cash_movement_counts`), hay que bajar el saldo inicial por ese importe.
+   */
+  doubled: null | "fecha" | "saldo_inicial";
 };
 
 export type ReconciliationView = {
@@ -212,6 +293,10 @@ export type ReconciliationView = {
   coverage: { from: string | null; to: string | null; lines: number };
   statementBalance: { amount: number; at: string } | null;
   feesPending: { count: number; total: number };
+  /** El mes desde el que se concilia esta cuenta (el de su saldo inicial); null = sin saldo inicial. */
+  startMonth: string | null;
+  /** Lo que suma dos veces (ver `LineView.doubled`). */
+  doubled: { count: number; total: number };
 };
 
 export async function loadReconciliation(ctx: AdminCtx, accountId: string, month: string, balances: Record<string, number>): Promise<ReconciliationView | null> {
@@ -260,31 +345,48 @@ export async function loadReconciliation(ctx: AdminCtx, accountId: string, month
   for (let i = 0; i < missing.length; i += 200) {
     const { data } = await ctx.admin
       .from("v_cash_movements_search")
-      .select("id, occurred_at, direction, amount, description, category, party_name")
+      .select("id, occurred_at, created_at, direction, amount, description, category, party_name")
       .eq("organization_id", ctx.orgId)
       .in("id", missing.slice(i, i + 200));
-    for (const m of (data ?? []) as unknown as Array<{ id: string; occurred_at: string; direction: "in" | "out"; amount: number | string; description: string | null; category: string; party_name: string | null }>) {
-      byId.set(m.id, { id: m.id, occurred_at: m.occurred_at, direction: m.direction, amount: num(m.amount), description: m.description, category: m.category, party: m.party_name });
+    for (const m of (data ?? []) as unknown as Array<{ id: string; occurred_at: string; created_at: string; direction: "in" | "out"; amount: number | string; description: string | null; category: string; party_name: string | null }>) {
+      byId.set(m.id, { id: m.id, occurred_at: m.occurred_at, created_at: m.created_at, direction: m.direction, amount: num(m.amount), description: m.description, category: m.category, party: m.party_name });
     }
   }
 
   let feesCount = 0;
   let feesTotal = 0;
+  let doubledCount = 0;
+  let doubledTotal = 0;
+  const anchor = account.opening_balance_at ?? null;
   const view: LineView[] = lines.map((l, i) => {
     const movement = l.movement_id ? (byId.get(l.movement_id) ?? null) : null;
     const raw = (rawLines[i].raw ?? {}) as { fee_movement_id?: string };
+    const opening = openingPosition(l.occurred_at, anchor);
     // Se concilió contra el bruto: la diferencia con lo que entró es la comisión, que todavía no está en Caja.
+    // Lo de antes del saldo inicial no: ese saldo ya es el neto, y la comisión cargada hoy sumaría (ver registerLineFees).
     const diff = movement && l.direction === "in" ? round2(movement.amount - l.amount) : 0;
-    const feePending = l.match_status === "conciliado" && diff > 0.004 && !raw.fee_movement_id ? diff : null;
+    const feePending = !opening && l.match_status === "conciliado" && diff > 0.004 && !raw.fee_movement_id ? diff : null;
     if (feePending) {
       feesCount++;
       feesTotal += feePending;
+    }
+    const doubled: LineView["doubled"] =
+      opening && movement && l.match_status === "conciliado" && countsInBalance(movement.occurred_at, movement.created_at, anchor)
+        ? countsInBalance(l.occurred_at, movement.created_at, anchor)
+          ? "saldo_inicial"
+          : "fecha"
+        : null;
+    if (doubled && movement) {
+      doubledCount++;
+      doubledTotal += movement.amount;
     }
     return {
       ...l,
       movement,
       suggestions: (suggestions[l.id] ?? []).map((c) => ({ ...c, movement: byId.get(c.movementId)! })).filter((s) => s.movement),
       fee_pending: feePending,
+      opening,
+      doubled,
     };
   });
 
@@ -315,6 +417,8 @@ export async function loadReconciliation(ctx: AdminCtx, accountId: string, month
     coverage: { from: from ? ymdInTz(new Date(from), ctx.tz) : null, to: to ? ymdInTz(new Date(to), ctx.tz) : null, lines: countRes.count ?? 0 },
     statementBalance,
     feesPending: { count: feesCount, total: round2(feesTotal) },
+    startMonth: reconcileStartMonth(account.opening_balance_at, ctx.tz),
+    doubled: { count: doubledCount, total: round2(doubledTotal) },
   };
 }
 
@@ -387,6 +491,13 @@ export async function createFromLine(ctx: AdminCtx, lineId: string, input: Creat
   const line = await getLine(ctx, lineId);
   if (!line) return { ok: false, error: "No encontramos ese renglón." };
   if (line.match_status === "conciliado") return { ok: false, error: "Ese renglón ya está conciliado." };
+  const { data: acc } = await ctx.admin.from("cash_accounts").select("*").eq("id", line.account_id).eq("organization_id", ctx.orgId).maybeSingle();
+  const account = acc as CashAccount | null;
+  if (!account) return { ok: false, error: "No encontramos la cuenta." };
+  // Cargarlo ahora lo sumaría al saldo, y esa plata ya está en el saldo inicial: quedaría dos veces.
+  if (openingPosition(line.occurred_at, account.opening_balance_at) === "arranque") {
+    return { ok: false, error: "Es de las horas antes del saldo inicial de la cuenta: esa plata ya está en ese saldo, y cargarla ahora la sumaría dos veces. Marcalo «Ya está en el saldo inicial»." };
+  }
   const label = (input.description ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || [line.description, line.counterparty].filter(Boolean).join(" · ") || null;
 
   if (input.kind === "gasto") {
@@ -417,9 +528,6 @@ export async function createFromLine(ctx: AdminCtx, lineId: string, input: Creat
     return { ok: true, accountId: line.account_id, movementId: r.movement.id };
   }
 
-  const { data: acc } = await ctx.admin.from("cash_accounts").select("*").eq("id", line.account_id).eq("organization_id", ctx.orgId).maybeSingle();
-  const account = acc as CashAccount | null;
-  if (!account) return { ok: false, error: "No encontramos la cuenta." };
   const base = { organization_id: ctx.orgId, occurred_at: line.occurred_at, created_by: ctx.userId, billable_to: "apartcba" as const };
 
   if (input.kind === "ingreso") {
@@ -445,6 +553,9 @@ export async function createFromLine(ctx: AdminCtx, lineId: string, input: Creat
   if (!other) return { ok: false, error: "No encontramos la otra cuenta.", field: "other_account_id" };
   if (other.currency !== account.currency) {
     return { ok: false, error: "Las cuentas son de monedas distintas: cargá esa transferencia desde Caja, con el tipo de cambio.", field: "other_account_id" };
+  }
+  if (openingPosition(line.occurred_at, other.opening_balance_at) === "arranque") {
+    return { ok: false, error: `Es de las horas antes del saldo inicial de ${other.name.trim()}: allá esa plata ya está en el saldo de arranque y quedaría dos veces. Cargá sólo el movimiento de esta cuenta, desde Caja.`, field: "other_account_id" };
   }
   const outAcc = line.direction === "out" ? account : other;
   const inAcc = line.direction === "out" ? other : account;
@@ -485,6 +596,8 @@ export async function registerLineFees(ctx: AdminCtx, accountId: string, lineIds
   if (ids.length === 0) return { ok: false, error: "No hay comisiones para cargar." };
   const { data } = await ctx.admin.from("admin_statement_lines").select(`${LINE_COLUMNS}, raw`).eq("organization_id", ctx.orgId).eq("account_id", accountId).eq("match_status", "conciliado").in("id", ids);
   const rows = (data ?? []) as Array<Record<string, unknown>>;
+  const { data: accRow } = await ctx.admin.from("cash_accounts").select("opening_balance_at").eq("id", accountId).eq("organization_id", ctx.orgId).maybeSingle();
+  const anchor = (accRow as { opening_balance_at: string | null } | null)?.opening_balance_at ?? null;
   const categories = await loadCategories(ctx);
   const category = categories.find((c) => c.active && c.name.toLowerCase() === "comisiones de cobro") ?? categories.find((c) => c.active && c.cash_category === "commission") ?? null;
   let created = 0;
@@ -493,6 +606,8 @@ export async function registerLineFees(ctx: AdminCtx, accountId: string, lineIds
     const line = toLine(row);
     const raw = (row.raw ?? {}) as Record<string, unknown>;
     if (raw.fee_movement_id || !line.movement_id || line.direction !== "in") continue;
+    // De antes del saldo inicial: ese saldo ya era el neto; la comisión cargada hoy podría sumar al saldo y quedaría dos veces.
+    if (openingPosition(line.occurred_at, anchor)) continue;
     const { data: mv } = await ctx.admin.from("cash_movements").select("amount").eq("id", line.movement_id).eq("organization_id", ctx.orgId).maybeSingle();
     const fee = round2(num((mv as { amount: number | string } | null)?.amount) - line.amount);
     if (!(fee > 0.004)) continue;

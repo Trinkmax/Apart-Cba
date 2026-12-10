@@ -38,13 +38,20 @@ export type ParsedStatement =
       format: "mercadopago" | "generico";
       lines: NewLine[];
       skipped: number;
+      /** Renglones con plata que no se pudieron leer (sin fecha o sin número de operación). */
+      unreadable?: number;
       /** Saldo que informa el archivo al final, si lo trae. */
       closingBalance: number | null;
       from: string | null;
       to: string | null;
       columns: Record<string, string>;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** El archivo se leyó bien y no trae movimientos (no es que no se pudieron leer). */
+      empty?: boolean;
+    };
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const clean = (s: string | null | undefined, max = 240): string | null => {
@@ -123,9 +130,92 @@ export function planMpReport(s: MpReportState, nowMs: number, everyMs: number): 
   return { due: true, begin: mpReportDate(new Date(from).toISOString()), end: mpReportDate(new Date(nowMs).toISOString()) };
 }
 
+/**
+ * Las tres columnas cuando se abandona un pedido (no apareció, no se pudo
+ * leer): vuelven a «leído hasta» `begin + 3 días`, que es exactamente lo que
+ * hace que el próximo pedido arranque en el mismo `begin` (planMpReport pide
+ * desde 3 días antes de lo leído). Así nunca se saltea un día, y un pedido de
+ * los últimos días no vuelve a pedir toda la historia desde que se conectó.
+ */
+export function reportCursorAfterFailure(begin: string | null): { report_requested_at: null; report_begin: null; report_end: string | null } {
+  const b = begin ? Date.parse(begin) : NaN;
+  return { report_requested_at: null, report_begin: null, report_end: Number.isFinite(b) ? new Date(b + 3 * 86_400_000).toISOString() : null };
+}
+
+/**
+ * Un reporte tal como lo devuelve Mercado Pago. Son dos cosas distintas:
+ *   - `/v1/account/release_report/search` lista ARCHIVOS: traen `file_name`
+ *     (lo único con lo que se baja) y `date_created`;
+ *   - `/v1/account/release_report/list` lista PEDIDOS: `status` pending →
+ *     processed, `generation_date`, y desde 2024 ya no trae `file_name`. Por
+ *     eso el reporte se pedía bien y no se leía nunca (Apart CBA, del 01/12
+ *     al 10/12/2026: «esperando» en las cuatro cuentas, ni una salida).
+ */
+export type MpReportFile = {
+  id?: number | string | null;
+  file_name?: string | null;
+  begin_date?: string | null;
+  end_date?: string | null;
+  date_created?: string | null;
+  generation_date?: string | null;
+  status?: string | null;
+};
+
+/** El pedido que se está esperando: el período pedido y cuándo se pidió. */
+export type MpReportRequest = { begin: string; end: string; requestedAt: string };
+
+/** Mercado Pago puede correr el período a días enteros en la zona del reporte: se acepta hasta un día de diferencia en cada punta. */
+const REPORT_SLACK_MS = 26 * 3_600_000;
+/** Lo creado antes del pedido es de otro pedido (con un margen para los relojes). */
+const REPORT_CLOCK_MS = 10 * 60_000;
+const DEAD_REPORT = /^(deleted|disabled|error|failed|rejected|cancell?ed)$/i;
+
+function reportCreatedAt(f: MpReportFile): number {
+  return Date.parse(f.date_created ?? f.generation_date ?? "");
+}
+
+function reportDistance(f: MpReportFile, wanted: MpReportRequest): number {
+  return Math.abs(Date.parse(f.begin_date ?? "") - Date.parse(wanted.begin)) + Math.abs(Date.parse(f.end_date ?? "") - Date.parse(wanted.end));
+}
+
+/** ¿Este reporte (archivo o pedido) es el que se pidió? Mismo período (con margen) y creado después del pedido. */
+export function isRequestedReport(f: MpReportFile, wanted: MpReportRequest): boolean {
+  const begin = Date.parse(f.begin_date ?? "");
+  const end = Date.parse(f.end_date ?? "");
+  if (!Number.isFinite(begin) || !Number.isFinite(end)) return false;
+  if (Math.abs(begin - Date.parse(wanted.begin)) > REPORT_SLACK_MS || Math.abs(end - Date.parse(wanted.end)) > REPORT_SLACK_MS) return false;
+  const created = reportCreatedAt(f);
+  return !Number.isFinite(created) || created >= Date.parse(wanted.requestedAt) - REPORT_CLOCK_MS;
+}
+
+/** El archivo para bajar del reporte pedido: el del período más parecido y, entre iguales, el más nuevo. */
+export function pickMpReport(files: readonly MpReportFile[], wanted: MpReportRequest): (MpReportFile & { file_name: string }) | null {
+  const ready = files.filter(
+    (f): f is MpReportFile & { file_name: string } => typeof f.file_name === "string" && f.file_name.trim() !== "" && !DEAD_REPORT.test(f.status ?? "") && isRequestedReport(f, wanted),
+  );
+  ready.sort((a, b) => reportDistance(a, wanted) - reportDistance(b, wanted) || (reportCreatedAt(b) || 0) - (reportCreatedAt(a) || 0));
+  return ready[0] ?? null;
+}
+
+/** En qué anda el pedido, en criollo, para la tarjeta de la cuenta (y para saber qué pasó si no llega). */
+export function describeReportWait(tasks: readonly MpReportFile[], wanted: MpReportRequest): string {
+  const task = tasks.filter((t) => isRequestedReport(t, wanted)).sort((a, b) => (reportCreatedAt(b) || 0) - (reportCreatedAt(a) || 0))[0];
+  if (!task) return "Mercado Pago todavía no muestra el pedido del reporte.";
+  const status = (task.status ?? "").trim();
+  if (/^(pending|processing|in_progress|waiting)$/i.test(status)) return "Mercado Pago lo está armando.";
+  if (/^(processed|enabled|ready|done)$/i.test(status)) return "Mercado Pago ya lo armó; falta que aparezca el archivo.";
+  return `Mercado Pago dejó el pedido en «${status || "sin estado"}».`;
+}
+
 /** `payment`, `refund`, `tax_iibb_cordoba`… → de qué se trata, en criollo. */
 export function mpDescriptionKind(description: string, direction: "in" | "out"): { kind: LineKind; label: string } {
   const d = foldKey(description).replace(/ /g, "_");
+  // Plata que Mercado Pago aparta y después suelta (`reserve_for_payment`: un gasto por confirmar;
+  // `reserve_for_debt_payment`, `restriction`…): no es un pago ni un cobro. Va antes que todo lo
+  // demás porque varias dicen «payment», «refund» o «shipping» y se leían como tales.
+  if (d.startsWith("reserve") || d.startsWith("restriction") || d.startsWith("shipping_return")) {
+    return { kind: "otro", label: direction === "out" ? "Plata reservada por Mercado Pago" : "Reserva liberada" };
+  }
   if (d === "payment" || d.startsWith("pago")) {
     return direction === "in" ? { kind: "cobro", label: "Cobro" } : { kind: "pago", label: "Pago" };
   }
@@ -133,13 +223,16 @@ export function mpDescriptionKind(description: string, direction: "in" | "out"):
   if (d.startsWith("tax") || d.includes("withdholding") || d.includes("withholding") || d.startsWith("percepcion") || d.startsWith("retencion") || d.startsWith("impuesto")) {
     if (d.includes("iibb") || d.includes("ibcf") || d.includes("ibex")) return { kind: "impuesto", label: "Ingresos Brutos" };
     if (d.includes("iva")) return { kind: "impuesto", label: "Percepción de IVA" };
-    if (d.includes("credit_debit") || d.includes("payer") || d.includes("collector") || d.includes("payout")) {
+    if (d.includes("credit_debit") || d.includes("payer") || d.includes("collector") || d.includes("payout") || d.includes("shipping")) {
       return { kind: "impuesto", label: "Impuesto a los débitos y créditos" };
     }
+    // `tax_withdholding` (así, sin la h): en Argentina sólo son retenciones de Ingresos Brutos.
+    if (d.includes("withdholding") || d.includes("withholding")) return { kind: "impuesto", label: "Ingresos Brutos" };
     return { kind: "impuesto", label: "Impuesto" };
   }
+  // `payout` es todo lo que sale a otra cuenta: un retiro al banco o una transferencia a un CBU/CVU.
   if (d.includes("payout") || d.includes("withdraw") || d.startsWith("retiro") || d.startsWith("extraccion")) {
-    return { kind: "retiro", label: "Retiro de dinero" };
+    return { kind: "retiro", label: "Retiro o transferencia" };
   }
   if (d.includes("refund") || d.startsWith("devolucion") || d.includes("shipping_cancel")) {
     return { kind: "devolucion", label: "Devolución" };
@@ -153,6 +246,23 @@ export function mpDescriptionKind(description: string, direction: "in" | "out"):
   if (d.includes("credit_payment")) return { kind: "pago", label: "Cuota de préstamo" };
   if (d.includes("money_transfer") || d.includes("transfer")) return { kind: "transferencia", label: "Transferencia" };
   return { kind: "otro", label: clean(description, 60) ?? "Movimiento" };
+}
+
+/**
+ * La clave de un renglón del reporte dentro de su `SOURCE_ID`. El pago en sí
+ * (un cobro, un pago o una transferencia) usa `payment`, la misma que el
+ * renglón que trajo la API: si no, entraba dos veces. Lo demás (devolución,
+ * retiro, impuesto, reserva) lleva su descripción y SU momento: una misma
+ * operación puede tener dos devoluciones o una reserva y su liberación en días
+ * distintos, y los reportes se piden en ventanas que se pisan; numerarlas por
+ * archivo (#2) hacía que la segunda, sola en el reporte siguiente, se tomara
+ * por la primera y no entrara nunca.
+ */
+function mpOperationKey(descriptionRaw: string, kind: LineKind, stamp: string): string {
+  const folded = foldKey(descriptionRaw);
+  if (kind === "cobro" || kind === "transferencia") return "payment";
+  if (kind === "pago" && /^(payment|pago)/.test(folded)) return "payment";
+  return `${folded.replace(/ /g, "_") || "mov"}@${stamp}`;
 }
 
 function isSummaryRecord(recordType: string): boolean {
@@ -203,6 +313,7 @@ export function parseMpReleaseReport(rows: string[][]): ParsedStatement {
   const lines: NewLine[] = [];
   const seen = new Map<string, number>();
   let skipped = 0;
+  let unreadable = 0;
   let closingBalance: number | null = null;
 
   for (const r of table.records) {
@@ -221,8 +332,14 @@ export function parseMpReleaseReport(rows: string[][]): ParsedStatement {
     const sourceId = at(r, col.sourceId).trim();
     const date = parseDateLoose(at(r, col.date));
     const net = r2(credit - debit);
-    if (!date || !sourceId || Math.abs(net) < 0.005) {
+    if (Math.abs(net) < 0.005) {
       skipped++;
+      continue;
+    }
+    if (!date || !sourceId) {
+      // Plata que se movió y no se pudo leer: que no pase por un reporte vacío.
+      skipped++;
+      unreadable++;
       continue;
     }
     // Bloqueos y desbloqueos se compensan: no son plata que entró o salió.
@@ -235,8 +352,11 @@ export function parseMpReleaseReport(rows: string[][]): ParsedStatement {
     const direction: "in" | "out" = net > 0 ? "in" : "out";
     const descriptionRaw = at(r, col.description);
     const { kind, label } = mpDescriptionKind(descriptionRaw, direction);
-    const descKey = kind === "cobro" || (kind === "pago" && /^(payment|pago)/.test(foldKey(descriptionRaw))) ? "payment" : foldKey(descriptionRaw).replace(/ /g, "_") || "mov";
-    const baseId = `${sourceId}:${descKey}`;
+    const rawDate = at(r, col.date);
+    const isoLike = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(rawDate) && /(Z|[+-]\d{2}:?\d{2})$/.test(rawDate.trim());
+    const occurred: NewLine["occurred"] = isoLike ? { iso: new Date(rawDate.trim()).toISOString() } : { ymd: date.ymd, time: date.time };
+    const stamp = "iso" in occurred ? occurred.iso.replace(/\.\d{3}Z$/, "Z") : `${occurred.ymd}${occurred.time ? `T${occurred.time}` : ""}`;
+    const baseId = `${sourceId}:${mpOperationKey(descriptionRaw, kind, stamp)}`;
     const n = (seen.get(baseId) ?? 0) + 1;
     seen.set(baseId, n);
 
@@ -249,15 +369,13 @@ export function parseMpReleaseReport(rows: string[][]): ParsedStatement {
     const payer = clean(at(r, col.payer), 120);
     const payout = clean(at(r, col.payoutAccount), 60);
     const approved = parseDateLoose(at(r, col.approved));
-    const rawDate = at(r, col.date);
-    const isoLike = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(rawDate) && /(Z|[+-]\d{2}:?\d{2})$/.test(rawDate.trim());
     const balance = parseAmountLoose(at(r, col.balance));
     if (balance !== null && col.balance >= 0) closingBalance = r2(balance);
 
     lines.push({
       source: "mp_reporte",
       external_id: n === 1 ? baseId : `${baseId}#${n}`,
-      occurred: isoLike ? { iso: new Date(rawDate.trim()).toISOString() } : { ymd: date.ymd, time: date.time },
+      occurred,
       direction,
       amount: Math.abs(net),
       gross_amount: gross !== null && Math.abs(gross) > 0.004 ? r2(Math.abs(gross)) : null,
@@ -274,8 +392,11 @@ export function parseMpReleaseReport(rows: string[][]): ParsedStatement {
       raw: { source_id: sourceId, record_type: recordType, description: descriptionRaw, approved: approved?.ymd ?? null },
     });
   }
-  if (lines.length === 0) return { ok: false, error: "El reporte no trae movimientos en ese período." };
-  return { ok: true, format: "mercadopago", lines, skipped, closingBalance, ...span(lines), columns: { fecha: h[col.date], operacion: h[col.sourceId] } };
+  if (lines.length === 0) {
+    if (unreadable > 0) return { ok: false, error: `No pude leer ${unreadable === 1 ? "un movimiento" : `${unreadable} movimientos`} del reporte (sin fecha o sin número de operación).` };
+    return { ok: false, error: "El reporte no trae movimientos en ese período.", empty: true };
+  }
+  return { ok: true, format: "mercadopago", lines, skipped, unreadable, closingBalance, ...span(lines), columns: { fecha: h[col.date], operacion: h[col.sourceId] } };
 }
 
 // ── Mercado Pago: un pago de la API (/v1/payments/search) ────────────────────

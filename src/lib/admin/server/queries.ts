@@ -11,6 +11,7 @@ import { num } from "../types";
 import type { AdminCtx } from "./access";
 import { DOC_COLUMNS } from "./documents";
 import { loadAccounts, loadBalances, loadCategories, loadEntities, loadSuppliers } from "./ledger";
+import { countLinesToReconcile } from "./reconcile";
 import { periodStatus } from "../finance/recurring";
 import { loadRecurring, loadRecurringPayments } from "./recurring";
 
@@ -121,7 +122,7 @@ export async function loadNavCounts(ctx: AdminCtx, opts: { finance?: boolean } =
       .eq("organization_id", ctx.orgId)
       .in("status", ["revisar", "procesando"])
       .in("source", [...UPLOADED_SOURCES]),
-    ctx.admin.from("admin_statement_lines").select("id", { count: "exact", head: true }).eq("organization_id", ctx.orgId).eq("match_status", "pendiente"),
+    countLinesToReconcile(ctx),
     ctx.admin
       .from("cash_movements")
       .select("id", { count: "exact", head: true })
@@ -143,7 +144,7 @@ export async function loadNavCounts(ctx: AdminCtx, opts: { finance?: boolean } =
         )
       : Promise.resolve(0),
   ]);
-  return { comprobantes: docs.count ?? 0, conciliacion: lines.count ?? 0, gastos: uncategorized.count ?? 0, dudas: doubts.count ?? 0, fijos: pendingFixed };
+  return { comprobantes: docs.count ?? 0, conciliacion: lines, gastos: uncategorized.count ?? 0, dudas: doubts.count ?? 0, fijos: pendingFixed };
 }
 
 // ── Comprobantes ─────────────────────────────────────────────────────────────
